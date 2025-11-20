@@ -805,7 +805,7 @@ export default function CatalogPage() {
                         {Object.entries(filteredProducts).map(([category, productsInCategory]) => (
                             <section key={category} id={category.replace(/\s+/g, '-')}>
                                 <h2 className="text-2xl font-bold font-headline mb-6 border-b-2 border-primary pb-2">{category}</h2>
-                                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                                <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
                                     {productsInCategory.map(product => {
                                         const itemInCart = cart.find(item => item.productId === product.id);
                                         return (
@@ -824,13 +824,13 @@ export default function CatalogPage() {
                                                     <Info className="h-5 w-5 text-muted-foreground"/>
                                                 </div>
                                             </div>
-                                            <CardHeader className="flex-grow">
-                                                <CardTitle className="text-lg">{product.name}</CardTitle>
-                                                <CardDescription className="text-primary font-bold text-base">
+                                            <CardHeader className="flex-grow p-4">
+                                                <CardTitle className="text-base font-semibold">{product.name}</CardTitle>
+                                                <CardDescription className="text-primary font-semibold text-sm">
                                                     Rp {product.price.toLocaleString('id-ID')}
                                                 </CardDescription>
                                             </CardHeader>
-                                             <CardFooter className="flex-col items-stretch gap-2">
+                                             <CardFooter className="flex-col items-stretch gap-2 p-4 pt-0">
                                                 {itemInCart?.notes && (
                                                     <Button variant="outline" size="sm" className="w-full text-xs text-muted-foreground truncate" onClick={() => setNoteProduct(itemInCart)}>
                                                         Catatan: {itemInCart.notes}
