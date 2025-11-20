@@ -7,7 +7,7 @@ import type { Store as StoreType, Product, ProductCategory, RedemptionOption, Cu
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from '@/components/ui/card';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import Image from 'next/image';
-import { Store, PackageX, MessageCircle, Sparkles, Send, Loader, Gift, ShoppingCart, PlusCircle, MinusCircle, XCircle, LogIn, UserCircle, LogOut, Crown, Coins, Receipt, Percent, HandCoins, MessageSquare, Car, Walking, ShoppingBag, QrCode } from 'lucide-react';
+import { Store, PackageX, MessageCircle, Sparkles, Send, Loader, Gift, ShoppingCart, PlusCircle, MinusCircle, XCircle, LogIn, UserCircle, LogOut, Crown, Coins, Receipt, Percent, HandCoins, MessageSquare, Car, Walking, ShoppingBag, QrCode, Info } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetFooter, SheetTrigger, SheetClose } from '@/components/ui/sheet';
@@ -63,6 +63,34 @@ function NoteDialog({ open, onOpenChange, note, onSave }: { open: boolean, onOpe
                 />
                 <DialogFooter>
                     <Button onClick={handleSave}>Simpan Catatan</Button>
+                </DialogFooter>
+            </DialogContent>
+        </Dialog>
+    );
+}
+
+function ProductDetailDialog({ product, open, onOpenChange }: { product: Product | null, open: boolean, onOpenChange: (open: boolean) => void }) {
+    if (!product) return null;
+
+    return (
+        <Dialog open={open} onOpenChange={onOpenChange}>
+            <DialogContent>
+                <DialogHeader>
+                    <div className="relative w-full h-48 rounded-lg overflow-hidden mb-4">
+                        <Image src={product.imageUrl} alt={product.name} layout="fill" objectFit="cover" unoptimized/>
+                    </div>
+                    <DialogTitle className="font-headline tracking-wider text-2xl">{product.name}</DialogTitle>
+                    <DialogDescription className="text-primary font-bold text-lg">
+                        Rp {product.price.toLocaleString('id-ID')}
+                    </DialogDescription>
+                </DialogHeader>
+                {product.description && (
+                    <div className="py-4 text-sm text-muted-foreground">
+                        {product.description}
+                    </div>
+                )}
+                <DialogFooter>
+                    <Button onClick={() => onOpenChange(false)}>Tutup</Button>
                 </DialogFooter>
             </DialogContent>
         </Dialog>
@@ -372,6 +400,9 @@ export default function CatalogPage() {
     const [error, setError] = React.useState<string | undefined>(undefined);
     const [isLoading, setIsLoading] = React.useState(true);
     
+    // --- Product Detail Dialog State ---
+    const [selectedProductDetail, setSelectedProductDetail] = React.useState<Product | null>(null);
+
     // --- AI Chat State ---
     const [isChatOpen, setIsChatOpen] = React.useState(false);
     const [initialChatQuestion, setInitialChatQuestion] = React.useState<string | null>(null);
@@ -779,7 +810,7 @@ export default function CatalogPage() {
                                         const itemInCart = cart.find(item => item.productId === product.id);
                                         return (
                                         <Card key={product.id} className="overflow-hidden group flex flex-col">
-                                            <div className="relative aspect-square">
+                                            <div className="relative aspect-square cursor-pointer" onClick={() => setSelectedProductDetail(product)}>
                                                 <Image src={product.imageUrl} alt={product.name} fill className="object-cover transition-transform group-hover:scale-105" unoptimized/>
                                                 {product.stock === 0 && (
                                                     <div className="absolute inset-0 bg-black/60 flex items-center justify-center">
@@ -789,6 +820,9 @@ export default function CatalogPage() {
                                                       </div>
                                                     </div>
                                                 )}
+                                                <div className="absolute top-2 right-2 bg-background/80 rounded-full p-1">
+                                                    <Info className="h-5 w-5 text-muted-foreground"/>
+                                                </div>
                                             </div>
                                             <CardHeader className="flex-grow">
                                                 <CardTitle className="text-lg">{product.name}</CardTitle>
@@ -796,11 +830,6 @@ export default function CatalogPage() {
                                                     Rp {product.price.toLocaleString('id-ID')}
                                                 </CardDescription>
                                             </CardHeader>
-                                            {product.description && (
-                                                <CardContent className="flex-grow">
-                                                    <p className="text-sm text-muted-foreground">{product.description}</p>
-                                                </CardContent>
-                                            )}
                                              <CardFooter className="flex-col items-stretch gap-2">
                                                 {itemInCart?.notes && (
                                                     <Button variant="outline" size="sm" className="w-full text-xs text-muted-foreground truncate" onClick={() => setNoteProduct(itemInCart)}>
@@ -1037,6 +1066,12 @@ export default function CatalogPage() {
                 qrisImageUrl={store.qrisImageUrl}
             />
         )}
+        
+        <ProductDetailDialog
+            product={selectedProductDetail}
+            open={!!selectedProductDetail}
+            onOpenChange={() => setSelectedProductDetail(null)}
+        />
         </>
     );
 }
