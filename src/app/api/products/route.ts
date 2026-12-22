@@ -8,6 +8,8 @@ import {
   type ProductVariant,
 } from '@/lib/pricing';
 import { productCategories } from '@/lib/types';
+import { recordStockLedger, recordStockSet } from '@/lib/server/stock-ledger';
+import { aggregateVariantCost } from '@/lib/stock';
 
 // Mutasi produk retail (buat/ubah/hapus/stok) lewat server:
 // terautentikasi, cek keanggotaan toko, transaksional. reservedStock
@@ -60,29 +62,60 @@ export async function POST(req: NextRequest) {
     const productsRef = db.collection('stores').doc(storeId).collection('products');
 
     if (action === 'stock') {
-      // Penyesuaian stok produk tanpa varian (stok varian diubah lewat
-      // form produk). Hanya admin, seperti UI daftar produk.
+      // Penyesuaian stok manual (produk tanpa varian atau satu
+      // varian): hanya admin, alasan wajib, tercatat di riwayat stok.
       if (caller.role !== 'admin' && !caller.isSuperAdmin) {
         fail('Hanya admin yang boleh mengubah stok.', 403);
       }
       const productId = str(payload.productId, 128);
+      const variantId = str(payload.variantId, 64);
       const stock = payload.stock;
+      const reason = str(payload.reason, 500);
       if (!productId || !isIntAtLeast(stock, 0)) fail('Stok tidak sah.');
+      if (reason.length < 3) fail('Alasan penyesuaian stok wajib diisi.');
       await db.runTransaction(async (tx) => {
         const ref = productsRef.doc(productId);
         const snap = await tx.get(ref);
         if (!snap.exists) fail('Produk tidak ditemukan.', 404);
         const data = snap.data() ?? {};
-        if (productVariants(data).length > 0) {
-          fail('Produk bervarian: ubah stok per varian lewat form produk.');
-        }
-        const reserved = typeof data.reservedStock === 'number' ? data.reservedStock : 0;
-        if ((stock as number) < reserved) {
-          fail(
-            `${reserved} unit sedang direservasi pending order aktif; stok fisik tidak bisa lebih kecil dari itu.`,
+        const variants = productVariants(data);
+        if (variants.length > 0) {
+          if (!variantId) fail('Produk bervarian: pilih varian yang stoknya disesuaikan.');
+          const variant = variants.find((v) => v.id === variantId);
+          if (!variant) fail('Varian tidak ditemukan.', 404);
+          const reserved = variant.reservedStock ?? 0;
+          if ((stock as number) < reserved) {
+            fail(
+              `${reserved} unit varian "${variant.name}" sedang direservasi pending order aktif; stok fisik tidak bisa lebih kecil dari itu.`,
+            );
+          }
+          const nextVariants = variants.map((v) =>
+            v.id === variantId ? { ...v, stock: stock as number } : v,
           );
+          tx.update(ref, {
+            variants: nextVariants,
+            stock: nextVariants.reduce((sum, v) => sum + v.stock, 0),
+            reservedStock: nextVariants.reduce((sum, v) => sum + (v.reservedStock ?? 0), 0),
+          });
+        } else {
+          if (variantId) fail('Produk ini tidak punya varian.');
+          const reserved = typeof data.reservedStock === 'number' ? data.reservedStock : 0;
+          if ((stock as number) < reserved) {
+            fail(
+              `${reserved} unit sedang direservasi pending order aktif; stok fisik tidak bisa lebih kecil dari itu.`,
+            );
+          }
+          tx.update(ref, { stock });
         }
-        tx.update(ref, { stock });
+        recordStockSet(tx, db, {
+          storeId,
+          productId,
+          productData: data,
+          afterByVariant: new Map([[variantId, stock as number]]),
+          source: 'penyesuaian-manual',
+          reason,
+          actor: { uid: caller.uid, name: caller.name },
+        });
       });
       return NextResponse.json({ success: true });
     }
@@ -105,6 +138,22 @@ export async function POST(req: NextRequest) {
             409,
           );
         }
+        const afterByVariant = new Map<string, number>();
+        const variants = productVariants(data);
+        if (variants.length > 0) {
+          for (const variant of variants) afterByVariant.set(variant.id, 0);
+        } else {
+          afterByVariant.set('', 0);
+        }
+        recordStockSet(tx, db, {
+          storeId,
+          productId,
+          productData: data,
+          afterByVariant,
+          source: 'hapus-produk',
+          reason: 'Produk dihapus dari inventaris',
+          actor: { uid: caller.uid, name: caller.name },
+        });
         tx.delete(ref);
       });
       return NextResponse.json({ success: true });
@@ -185,6 +234,8 @@ export async function POST(req: NextRequest) {
 
       // Pertahankan reservedStock tersimpan; stok tidak boleh di
       // bawah reservasi unit jualnya.
+      const existingVariantById = new Map(existingVariants.map((v) => [v.id, v]));
+      const isAdminCaller = caller.role === 'admin' || caller.isSuperAdmin;
       const finalVariants: ProductVariant[] = variants.map((variant) => {
         const reservedStock = existingReservedByVariant.get(variant.id) ?? 0;
         if (variant.stock < reservedStock) {
@@ -192,7 +243,16 @@ export async function POST(req: NextRequest) {
             `Stok varian "${variant.name}" tidak bisa di bawah ${reservedStock} unit yang direservasi pending order.`,
           );
         }
-        return { ...variant, reservedStock };
+        // Harga modal varian hanya diubah admin; bila tidak dikirim,
+        // pertahankan modal tersimpan (mis. sesudah pembelian).
+        const existingCost = existingVariantById.get(variant.id)?.costPrice;
+        const costPrice =
+          isAdminCaller && variant.costPrice !== undefined ? variant.costPrice : existingCost;
+        return {
+          ...variant,
+          reservedStock,
+          ...(costPrice !== undefined ? { costPrice } : {}),
+        };
       });
 
       let finalStock = stock;
@@ -227,7 +287,12 @@ export async function POST(req: NextRequest) {
         reservedStock: finalReserved,
         imageUrl,
         imageHint: typeof existing.imageHint === 'string' ? existing.imageHint : '',
-        supplierId: typeof existing.supplierId === 'string' ? existing.supplierId : '',
+        supplierId:
+          (caller.role === 'admin' || caller.isSuperAdmin) && typeof payload.supplierId === 'string'
+            ? payload.supplierId.trim().slice(0, 128)
+            : typeof existing.supplierId === 'string'
+              ? existing.supplierId
+              : '',
         attributes: {
           ...((existing.attributes as Record<string, unknown>) ?? {}),
           brand,
@@ -237,7 +302,10 @@ export async function POST(req: NextRequest) {
         wholesaleTiers: hasVariantList ? [] : wholesaleTiers,
         memberPrices: hasVariantList ? {} : memberPrices,
       };
-      if (costPrice !== undefined) doc.costPrice = costPrice;
+      if (hasVariantList && aggregateVariantCost(finalVariants) > 0) {
+        // Modal produk bervarian = agregat tertimbang stok varian.
+        doc.costPrice = aggregateVariantCost(finalVariants);
+      } else if (costPrice !== undefined) doc.costPrice = costPrice;
       else if (action === 'create') doc.costPrice = finalPrice;
       else if (typeof existing.costPrice === 'number') doc.costPrice = existing.costPrice;
 
@@ -256,6 +324,33 @@ export async function POST(req: NextRequest) {
 
       if (action === 'create') tx.set(existingRef, doc);
       else tx.update(existingRef, doc);
+
+      // Riwayat stok: stok awal produk baru, atau selisih stok yang
+      // diubah lewat form produk (per varian/produk).
+      const afterByVariant = new Map<string, number>();
+      if (hasVariantList) {
+        for (const variant of finalVariants) afterByVariant.set(variant.id, variant.stock);
+      } else {
+        afterByVariant.set('', finalStock);
+      }
+      // Varian yang dihapus dari form: stoknya tercatat turun ke 0.
+      if (action === 'update') {
+        for (const variant of existingVariants) {
+          if (!afterByVariant.has(variant.id)) afterByVariant.set(variant.id, 0);
+        }
+      }
+      recordStockSet(tx, db, {
+        storeId,
+        productId: existingRef.id,
+        productData: action === 'create' ? { name } : existing,
+        afterByVariant,
+        source: action === 'create' ? 'stok-awal' : 'ubah-produk',
+        reason:
+          action === 'create'
+            ? 'Stok awal saat produk dibuat'
+            : 'Stok diubah lewat form produk',
+        actor: { uid: caller.uid, name: caller.name },
+      });
       return existingRef.id;
     });
 

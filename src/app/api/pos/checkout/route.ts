@@ -4,6 +4,7 @@ import { getFirebaseAdmin } from '@/lib/server/firebase-admin';
 import { PendingOrderApiError, requireStoreCaller } from '@/lib/server/pending-orders';
 import { claimState, isActivePendingStatus, paidAmountOf } from '@/lib/pending-order';
 import { defaultFeeSettings, type PendingOrder, type Transaction } from '@/lib/types';
+import { recordStockLedger, type StockLedgerGroup } from '@/lib/server/stock-ledger';
 import {
   applyStockDeltas,
   cartLineKey,
@@ -262,6 +263,7 @@ export async function POST(req: NextRequest) {
       // Tulis: stok fisik turun sejumlah keranjang per unit jual;
       // reservasi pending dilepas penuh (termasuk item yang dikurangi
       // kasir). Agregat produk disinkronkan dari varian.
+      const counter = storeData.transactionCounter ?? 0;
       const deltasByProduct = new Map<string, StockDelta[]>();
       const addDelta = (productId: string, delta: StockDelta) => {
         const deltas = deltasByProduct.get(productId) ?? [];
@@ -279,6 +281,7 @@ export async function POST(req: NextRequest) {
           });
         }
       }
+      const txRef = db.collection('stores').doc(storeId).collection('transactions').doc();
       for (const [productId, deltas] of deltasByProduct) {
         const product = productsById.get(productId);
         if (!product) continue;
@@ -286,9 +289,84 @@ export async function POST(req: NextRequest) {
           db.collection('stores').doc(storeId).collection('products').doc(productId),
           applyStockDeltas(product, deltas),
         );
+        // Riwayat stok dalam transaksi yang sama: bagian pending
+        // (stok + reservasi turun bersama) dibedakan dari penjualan
+        // tambahan dan pelepasan sisa reservasi yang tidak diambil.
+        const groups: StockLedgerGroup[] = [];
+        const cartQtyByLine = new Map<string, number>();
+        for (const line of cartByLine.values()) {
+          if (line.productId === productId) {
+            cartQtyByLine.set(cartLineKey(line.productId, line.variantId), line.quantity);
+          }
+        }
+        if (pending) {
+          const settleDeltas: StockDelta[] = [];
+          const saleDeltas: StockDelta[] = [];
+          const releaseDeltas: StockDelta[] = [];
+          for (const line of cartByLine.values()) {
+            if (line.productId !== productId) continue;
+            const pendingQty = pendingQtyByLine.get(cartLineKey(line.productId, line.variantId)) ?? 0;
+            const settleQty = Math.min(line.quantity, pendingQty);
+            if (settleQty > 0) {
+              settleDeltas.push({
+                variantId: line.variantId,
+                stockDelta: -settleQty,
+                ...(pending.stockReserved ? { reservedDelta: -settleQty } : {}),
+              });
+            }
+            if (line.quantity > settleQty) {
+              saleDeltas.push({ variantId: line.variantId, stockDelta: -(line.quantity - settleQty) });
+            }
+          }
+          if (pending.stockReserved) {
+            const seenLines = new Set<string>();
+            for (const item of pending.items ?? []) {
+              if (item.productId !== productId) continue;
+              const key = cartLineKey(item.productId, item.variantId ?? null);
+              if (seenLines.has(key)) continue;
+              seenLines.add(key);
+              const leftover = (pendingQtyByLine.get(key) ?? 0) - (cartQtyByLine.get(key) ?? 0);
+              if (leftover > 0) {
+                releaseDeltas.push({ variantId: item.variantId ?? null, reservedDelta: -leftover });
+              }
+            }
+          }
+          if (settleDeltas.length) {
+            groups.push({
+              source: 'pelunasan-pending',
+              reason: `Pelunasan ${pending.orderCode ?? 'pending order'} (nota #${counter + 1})`,
+              deltas: settleDeltas,
+            });
+          }
+          if (saleDeltas.length) {
+            groups.push({ source: 'penjualan', reason: `Penjualan kasir nota #${counter + 1}`, deltas: saleDeltas });
+          }
+          if (releaseDeltas.length) {
+            groups.push({
+              source: 'pelepasan-reservasi',
+              reason: `Sisa reservasi ${pending.orderCode ?? 'pending order'} tidak diambil saat pelunasan`,
+              deltas: releaseDeltas,
+            });
+          }
+        } else {
+          groups.push({
+            source: 'penjualan',
+            reason: `Penjualan kasir nota #${counter + 1}`,
+            deltas: deltas.filter((d) => (d.stockDelta ?? 0) !== 0),
+          });
+        }
+        recordStockLedger(tx, db, {
+          storeId,
+          productId,
+          productData: product,
+          groups,
+          actor: { uid: caller.uid, name: caller.name },
+          refType: 'transaction',
+          refId: txRef.id,
+          at: now,
+        });
       }
 
-      const counter = storeData.transactionCounter ?? 0;
       const storeUpdate: Record<string, unknown> = {
         transactionCounter: FieldValue.increment(1),
         pradanaTokenBalance: FieldValue.increment(-transactionFee),
@@ -305,7 +383,6 @@ export async function POST(req: NextRequest) {
       const downPaymentAmount = pending ? paidAmountOf(pending) : 0;
       const settlementAmount = Math.max(0, totalAmount - downPaymentAmount);
 
-      const txRef = db.collection('stores').doc(storeId).collection('transactions').doc();
       const transactionData: Transaction = {
         id: txRef.id,
         receiptNumber: counter + 1,

@@ -1,4 +1,14 @@
 export type { MemberPrices, MemberTier, PriceSource, ProductVariant, WholesaleTier } from './pricing';
+export type {
+  OpnameItem,
+  Purchase,
+  PurchaseItem,
+  PurchasePayment,
+  StockLedgerEntry,
+  StockOpname,
+  StockSource,
+  Supplier,
+} from './stock';
 import type { MemberPrices, PriceSource, ProductVariant, WholesaleTier } from './pricing';
 
 export const productCategories = [

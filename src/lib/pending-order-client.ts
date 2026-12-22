@@ -65,3 +65,18 @@ export async function productMutation(body: Record<string, unknown>) {
 export async function refundTransaction(storeId: string, transactionId: string) {
   return pendingApi('/api/pos/refund', { storeId, transactionId });
 }
+
+/** Stok opname lewat API server (draft/terapkan/batal). */
+export async function inventoryMutation(body: Record<string, unknown>) {
+  return pendingApi('/api/inventory', body);
+}
+
+/** Data supplier lewat API server. */
+export async function supplierMutation(body: Record<string, unknown>) {
+  return pendingApi('/api/suppliers', body);
+}
+
+/** Pembelian + pembayaran hutang supplier lewat API server. */
+export async function purchaseMutation(body: Record<string, unknown>) {
+  return pendingApi('/api/purchases', body);
+}

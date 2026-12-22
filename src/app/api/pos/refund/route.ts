@@ -3,6 +3,7 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { getFirebaseAdmin } from '@/lib/server/firebase-admin';
 import { PendingOrderApiError, requireStoreCaller } from '@/lib/server/pending-orders';
 import { applyStockDeltas, type StockDelta } from '@/lib/pricing';
+import { recordStockLedger } from '@/lib/server/stock-ledger';
 import { defaultFeeSettings, type Transaction } from '@/lib/types';
 
 // Pembatalan/refund transaksi di server (sebelumnya transaksi klien
@@ -25,7 +26,7 @@ export async function POST(req: NextRequest) {
     if (!storeId || !transactionId) {
       return NextResponse.json({ error: 'Data refund tidak lengkap.' }, { status: 400 });
     }
-    await requireStoreCaller(req, storeId);
+    const caller = await requireStoreCaller(req, storeId);
 
     await db.runTransaction(async (tx) => {
       const storeRef = db.collection('stores').doc(storeId);
@@ -61,10 +62,23 @@ export async function POST(req: NextRequest) {
 
       productSnaps.forEach((snap, i) => {
         if (!snap.exists) return;
-        tx.update(
-          productRefs[i],
-          applyStockDeltas(snap.data() ?? {}, deltasByProduct.get(productIds[i])!),
-        );
+        const deltas = deltasByProduct.get(productIds[i])!;
+        tx.update(productRefs[i], applyStockDeltas(snap.data() ?? {}, deltas));
+        recordStockLedger(tx, db, {
+          storeId,
+          productId: productIds[i],
+          productData: snap.data() ?? {},
+          groups: [
+            {
+              source: 'refund',
+              reason: `Refund/batal transaksi nota #${transaction.receiptNumber ?? '-'}`,
+              deltas,
+            },
+          ],
+          actor: { uid: caller.uid, name: caller.name },
+          refType: 'transaction',
+          refId: transactionId,
+        });
       });
 
       if (customerRef && customerSnap?.exists) {

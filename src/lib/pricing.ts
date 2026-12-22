@@ -51,6 +51,8 @@ export type ProductVariant = {
   price: number;
   stock: number;
   reservedStock?: number;
+  // Harga modal varian ini (rata-rata tertimbang pembelian, server).
+  costPrice?: number;
   wholesaleTiers?: WholesaleTier[];
   memberPrices?: MemberPrices;
 };
@@ -162,6 +164,7 @@ export type SellableProductLike = {
   wholesaleTiers?: unknown;
   memberPrices?: unknown;
   variants?: unknown;
+  costPrice?: unknown;
   attributes?: { barcode?: unknown; sku?: unknown } | null;
 };
 
@@ -178,6 +181,7 @@ export type SellableUnit = {
   available: number;
   wholesaleTiers: WholesaleTier[];
   memberPrices: MemberPrices;
+  costPrice: number;
 };
 
 export function productVariants(product: SellableProductLike | null | undefined): ProductVariant[] {
@@ -247,6 +251,7 @@ export function sellableUnit(
       available: Math.max(0, stock - reservedStock),
       wholesaleTiers: cleanTiers(variant.wholesaleTiers),
       memberPrices: cleanMemberPrices(variant.memberPrices),
+      costPrice: isFiniteNumber(variant.costPrice) ? variant.costPrice : 0,
     };
   }
   if (variantId) return null;
@@ -264,6 +269,7 @@ export function sellableUnit(
     available: Math.max(0, stock - reservedStock),
     wholesaleTiers: cleanTiers(product.wholesaleTiers),
     memberPrices: cleanMemberPrices(product.memberPrices),
+    costPrice: isFiniteNumber(product.costPrice) ? product.costPrice : 0,
   };
 }
 
@@ -494,6 +500,9 @@ export function validateVariants(raw: unknown): VariantsResult {
       }
       seenCodes.add(code);
     }
+    if (v.costPrice !== undefined && v.costPrice !== null && v.costPrice !== '' && !isValidRupiah(v.costPrice)) {
+      return { ok: false, error: `Harga modal varian "${name}" harus bilangan bulat ≥ 0.` };
+    }
     const pricing = validatePricingConfig(v.wholesaleTiers, v.memberPrices, `varian "${name}"`);
     if (!pricing.ok) return pricing;
     variants.push({
@@ -504,6 +513,7 @@ export function validateVariants(raw: unknown): VariantsResult {
       price: v.price,
       stock: v.stock,
       reservedStock: 0,
+      ...(isValidRupiah(v.costPrice) ? { costPrice: v.costPrice } : {}),
       wholesaleTiers: pricing.wholesaleTiers,
       memberPrices: pricing.memberPrices,
     });

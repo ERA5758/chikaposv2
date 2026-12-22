@@ -1,5 +1,6 @@
 import {
   BarChart4,
+  Boxes,
   BookOpenCheck,
   ClipboardList,
   Contact2,
@@ -14,6 +15,7 @@ import {
   Store,
   TrendingUp,
   Trophy,
+  Truck,
   Users,
   Wallet,
   type LucideIcon,
@@ -47,6 +49,7 @@ export const MENU_GROUPS: MenuGroup[] = [
       { view: 'pending-orders', label: 'Pending Order', icon: ClipboardList, roles: ['admin', 'cashier'], tourId: 'sidebar-pending-orders' },
       { view: 'products', label: 'Produk', icon: BookOpenCheck, roles: ['admin', 'cashier'], tourId: 'sidebar-products' },
       { view: 'customers', label: 'Pelanggan', icon: Contact2, roles: ['admin', 'cashier'], tourId: 'sidebar-customers' },
+      { view: 'inventory', label: 'Stok & Opname', icon: Boxes, roles: ['admin', 'cashier'], tourId: 'sidebar-inventory' },
     ],
   },
   {
@@ -57,6 +60,7 @@ export const MENU_GROUPS: MenuGroup[] = [
       { view: 'employees', label: 'Karyawan', icon: Users, roles: ['admin'], tourId: 'sidebar-employees' },
       { view: 'catalog', label: 'Katalog Publik', icon: Newspaper, roles: ['admin'], tourId: 'sidebar-catalog' },
       { view: 'promotions', label: 'Promosi & Loyalitas', icon: Gift, roles: ['admin'], tourId: 'sidebar-promotions' },
+      { view: 'suppliers', label: 'Supplier & Pembelian', icon: Truck, roles: ['admin'], tourId: 'sidebar-suppliers' },
     ],
   },
   {

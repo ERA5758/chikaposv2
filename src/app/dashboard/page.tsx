@@ -21,6 +21,8 @@ import ReceiptSettings from '@/app/dashboard/views/receipt-settings';
 import AIBusinessPlan from '@/app/dashboard/views/ai-business-plan';
 import CatalogSettings from '@/app/dashboard/views/catalog-settings';
 import PendingOrders from '@/app/dashboard/views/pending-orders';
+import Inventory from '@/app/dashboard/views/inventory';
+import Suppliers from '@/app/dashboard/views/suppliers';
 import { Suspense } from 'react';
 import type { User, Transaction, Customer } from '@/lib/types';
 import { useAuth } from '@/contexts/auth-context';
@@ -99,7 +101,7 @@ function DashboardContent() {
 
   const renderView = () => {
     const commonProps = { onPrintRequest: setTransactionToPrint, onDetailRequest: setTransactionForDetail };
-    const cashierViews = ['overview', 'pos', 'pending-orders', 'transactions', 'products', 'customers', 'promotions'];
+    const cashierViews = ['overview', 'pos', 'pending-orders', 'transactions', 'products', 'customers', 'promotions', 'inventory'];
 
     if (currentUser?.role === 'cashier' && !cashierViews.includes(view)) {
         return <POS {...commonProps} />;
@@ -114,6 +116,8 @@ function DashboardContent() {
       case 'employees': return <Employees />;
       case 'transactions': return <Transactions onDetailRequest={setTransactionForDetail} onPrintRequest={setTransactionToPrint} />;
       case 'pending-orders': return <PendingOrders />;
+      case 'inventory': return <Inventory />;
+      case 'suppliers': return <Suppliers />;
       case 'settings': return <Settings />;
       case 'challenges': return <Challenges />;
       case 'promotions': return <Promotions />;
@@ -129,7 +133,7 @@ function DashboardContent() {
       'overview': 'Dashboard Overview', 'pos': 'Kasir POS', 'products': 'Inventaris Produk', 'customers': 'Manajemen Pelanggan',
       'customer-analytics': 'Analisis Pelanggan', 'employees': 'Manajemen Karyawan', 'transactions': 'Riwayat Transaksi', 'settings': 'Pengaturan',
       'challenges': 'Tantangan Karyawan', 'promotions': 'Manajemen Promosi', 'receipt-settings': 'Pengaturan Struk', 'ai-business-plan': 'AI Business Plan',
-      'catalog': 'Pengaturan Katalog Publik', 'pending-orders': 'Pesanan Tertunda',
+      'catalog': 'Pengaturan Katalog Publik', 'pending-orders': 'Pesanan Tertunda', 'inventory': 'Stok & Opname', 'suppliers': 'Supplier & Pembelian',
     }[view] || 'Kasir POS';
     return isAdmin && view === 'overview' ? `Admin Overview` : baseTitle;
   };

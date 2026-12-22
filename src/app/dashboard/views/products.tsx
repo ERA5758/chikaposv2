@@ -212,6 +212,8 @@ export default function Products() {
 
   const [selectedProduct, setSelectedProduct] = React.useState<Product | null>(null);
   const [updatingStock, setUpdatingStock] = React.useState<string | null>(null);
+  const [stockAdjust, setStockAdjust] = React.useState<{ product: Product; newStock: number } | null>(null);
+  const [stockAdjustReason, setStockAdjustReason] = React.useState('');
   const { toast } = useToast();
 
   const [searchTerm, setSearchTerm] = React.useState('');
@@ -220,9 +222,13 @@ export default function Products() {
   const currentStoreId = activeStore?.id;
 
 
-  const handleStockChange = async (productId: string, newStock: number) => {
+  // Ubah stok inline = penyesuaian manual: alasan wajib, tercatat
+  // di riwayat stok (menu Stok & Opname).
+  const handleStockChange = (productId: string, newStock: number) => {
     if (!currentStoreId || newStock < 0) return;
-    const reserved = products?.find(p => p.id === productId)?.reservedStock ?? 0;
+    const product = products?.find(p => p.id === productId);
+    if (!product) return;
+    const reserved = product.reservedStock ?? 0;
     if (newStock < reserved) {
       toast({
         variant: 'destructive',
@@ -232,15 +238,25 @@ export default function Products() {
       refreshData();
       return;
     }
-    
-    setUpdatingStock(productId);
+    setStockAdjustReason('');
+    setStockAdjust({ product, newStock });
+  };
 
+  const confirmStockChange = async () => {
+    if (!stockAdjust || !currentStoreId) return;
+    if (stockAdjustReason.trim().length < 3) {
+      toast({ variant: 'destructive', title: 'Alasan wajib diisi', description: 'Penyesuaian stok manual harus beralasan.' });
+      return;
+    }
+    const { product, newStock } = stockAdjust;
+    setUpdatingStock(product.id);
     try {
-      await productMutation({ action: 'stock', storeId: currentStoreId, productId, stock: newStock });
+      await productMutation({ action: 'stock', storeId: currentStoreId, productId: product.id, stock: newStock, reason: stockAdjustReason.trim() });
       toast({
-          title: 'Status Stok Diperbarui',
-          description: `Ketersediaan produk telah diperbarui.`,
+          title: 'Stok Disesuaikan',
+          description: `${product.name} menjadi ${newStock}. Tercatat di riwayat stok.`,
       });
+      setStockAdjust(null);
       refreshData();
     } catch (error) {
       console.error("Error updating stock:", error);
@@ -251,7 +267,7 @@ export default function Products() {
       });
       refreshData();
     } finally {
-      setTimeout(() => setUpdatingStock(null), 500); // give a bit of time for visual feedback
+      setTimeout(() => setUpdatingStock(null), 500);
     }
   };
 
@@ -531,6 +547,26 @@ export default function Products() {
       </AlertDialogContent>
       </AlertDialog>
     </div>
+    <Dialog open={!!stockAdjust} onOpenChange={(open) => { if (!open) { setStockAdjust(null); refreshData(); } }}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle className="font-headline tracking-wider">Penyesuaian Stok Manual</DialogTitle>
+          <DialogDescription>
+            {stockAdjust ? `${stockAdjust.product.name}: stok ${stockAdjust.product.stock} → ${stockAdjust.newStock}. Alasan wajib dan tercatat di riwayat stok.` : ''}
+          </DialogDescription>
+        </DialogHeader>
+        <Input
+          placeholder="Alasan, mis. barang rusak / salah input"
+          value={stockAdjustReason}
+          onChange={(e) => setStockAdjustReason(e.target.value)}
+          autoFocus
+        />
+        <DialogFooter>
+          <Button variant="outline" onClick={() => { setStockAdjust(null); refreshData(); }}>Batal</Button>
+          <Button onClick={confirmStockChange} disabled={stockAdjustReason.trim().length < 3}>Simpan penyesuaian</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
     </TooltipProvider>
   );
 }

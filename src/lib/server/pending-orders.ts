@@ -30,6 +30,7 @@ import {
 } from '@/lib/pending-order';
 import type { PendingOrder } from '@/lib/types';
 import { applyStockDeltas, type MemberTier, type StockDelta } from '@/lib/pricing';
+import { recordStockLedger, type StockActor } from '@/lib/server/stock-ledger';
 
 export class PendingOrderApiError extends Error {
   status: number;
@@ -230,6 +231,25 @@ export async function createPendingOrderWithReservation(db: Firestore, input: Cr
     for (const [productId, deltas] of reserveByProduct) {
       const ref = db.collection('stores').doc(input.storeId).collection('products').doc(productId);
       tx.update(ref, applyStockDeltas(productsById.get(productId) ?? {}, deltas));
+      recordStockLedger(tx, db, {
+        storeId: input.storeId,
+        productId,
+        productData: (productsById.get(productId) ?? {}) as Record<string, unknown>,
+        groups: [
+          {
+            source: 'reservasi',
+            reason: `Reservasi pending ${orderCode} (${input.source === 'katalog' ? 'katalog publik' : 'hold kasir'})`,
+            deltas,
+          },
+        ],
+        actor: {
+          uid: input.createdBy?.uid ?? '',
+          name: input.createdBy?.name ?? 'Katalog publik',
+        },
+        refType: 'pendingOrder',
+        refId: orderRef.id,
+        at: now,
+      });
     }
 
     const expiryDays =
@@ -293,6 +313,8 @@ async function releaseReservationInTx(
   tx: FirebaseFirestore.Transaction,
   db: Firestore,
   order: PendingOrder,
+  actor: StockActor,
+  reason: string,
 ) {
   if (!order.stockReserved) return;
   const deltasByProduct = new Map<string, StockDelta[]>();
@@ -309,7 +331,17 @@ async function releaseReservationInTx(
   const snaps = await tx.getAll(...refs);
   snaps.forEach((snap, i) => {
     if (!snap.exists) return;
-    tx.update(refs[i], applyStockDeltas(snap.data() ?? {}, deltasByProduct.get(productIds[i])!));
+    const deltas = deltasByProduct.get(productIds[i])!;
+    tx.update(refs[i], applyStockDeltas(snap.data() ?? {}, deltas));
+    recordStockLedger(tx, db, {
+      storeId: order.storeId,
+      productId: productIds[i],
+      productData: snap.data() ?? {},
+      groups: [{ source: 'pelepasan-reservasi', reason, deltas }],
+      actor,
+      refType: 'pendingOrder',
+      refId: order.id,
+    });
   });
 }
 
@@ -392,7 +424,7 @@ export async function applyPendingAction(
       if (!canTransitionPending(order.status, 'Batal')) {
         throw new PendingOrderApiError(`Pesanan berstatus ${order.status} tidak bisa dibatalkan.`);
       }
-      await releaseReservationInTx(tx, db, order);
+      await releaseReservationInTx(tx, db, order, { uid: caller.uid, name: caller.name }, `Pembatalan pending ${order.orderCode ?? ''}: ${reason.slice(0, 200)}`);
       patch.status = 'Batal';
       patch.cancelReason = reason.slice(0, 500);
       patch.stockReserved = false;
@@ -465,7 +497,7 @@ export async function expirePendingOrders(db: Firestore, storeId?: string): Prom
       if (!fresh.exists) return false;
       const freshOrder = { id: fresh.id, ...fresh.data() } as PendingOrder;
       if (!isPendingExpired(freshOrder, new Date())) return false;
-      await releaseReservationInTx(tx, db, freshOrder);
+      await releaseReservationInTx(tx, db, freshOrder, { uid: '', name: 'Sistem (tenggat ambil lewat)' }, `Pending ${freshOrder.orderCode ?? ''} kedaluwarsa, reservasi dilepas`);
       const history = Array.isArray(freshOrder.statusHistory) ? [...freshOrder.statusHistory] : [];
       history.push({
         status: 'Kedaluwarsa',

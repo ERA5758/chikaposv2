@@ -226,6 +226,12 @@ export function VariantsEditor({
               value={variant.stock}
               onChange={(v) => setVariant(index, { stock: v ?? 0 })}
             />
+            <NumberInput
+              label="Harga modal (Rp, admin)"
+              value={variant.costPrice}
+              placeholder="Terisi otomatis dari pembelian"
+              onChange={(v) => setVariant(index, { costPrice: v })}
+            />
           </div>
           <PricingFields
             value={{

@@ -15,6 +15,8 @@ rules_version = '2';
 //   stores/{storeId}/{products,customers,transactions,
 //                     redemptionOptions,challengePeriods,
 //                     appliedStrategies,topUpRequests}
+//   stores/{storeId}/{stockLedger,stockOpnames,suppliers,purchases}
+//                     retail: baca anggota toko, tulis hanya server
 //   pendingOrders/{id}          storeId (retail: dibuat API katalog,
 //                               Admin SDK; F&B: alur dapur dari klien)
 //   catalogSlugs/{slug}         storeId (katalog publik F&B)
@@ -135,9 +137,34 @@ service cloud.firestore {
             get(/databases/$(database)/documents/stores/$(storeId)).data.get('storeType', '') != 'retail');
       }
 
+      // Riwayat stok, sesi opname, supplier, dan pembelian/hutang
+      // retail: anggota toko boleh membaca, tulis hanya API server
+      // (Admin SDK) agar stok/modal/hutang selalu transaksional dan
+      // tercatat. Koleksi ini baru di retail; F&B tidak memakainya.
+      match /stockLedger/{documentId} {
+        allow read: if isSuperAdmin() || isStoreMember(storeId);
+        allow write: if false;
+      }
+      match /stockOpnames/{documentId} {
+        allow read: if isSuperAdmin() || isStoreMember(storeId);
+        allow write: if false;
+      }
+      match /suppliers/{documentId} {
+        allow read: if isSuperAdmin() || isStoreMember(storeId);
+        allow write: if false;
+      }
+      match /purchases/{documentId} {
+        allow read: if isSuperAdmin() || isStoreMember(storeId);
+        allow write: if false;
+      }
+
       match /{subcollection}/{documentId} {
         allow read, write: if subcollection != 'tokenAdjustments' &&
           subcollection != 'products' &&
+          subcollection != 'stockLedger' &&
+          subcollection != 'stockOpnames' &&
+          subcollection != 'suppliers' &&
+          subcollection != 'purchases' &&
           (isSuperAdmin() || isStoreMember(storeId));
       }
     }
