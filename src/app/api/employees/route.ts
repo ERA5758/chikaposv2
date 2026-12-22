@@ -54,9 +54,8 @@ export async function POST(req: NextRequest) {
     if (role === 'admin') {
       const storeRef = db.collection('stores').doc(storeId);
       const storeSnap = await storeRef.get();
-      if(storeSnap.exists()) {
-        const storeData = storeSnap.data();
-        const adminUids = storeData.adminUids || [];
+      if(storeSnap.exists) {
+        const adminUids = storeSnap.data()?.adminUids || [];
         if (!adminUids.includes(newUserId)) {
             adminUids.push(newUserId);
         }

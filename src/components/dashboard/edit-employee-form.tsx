@@ -46,11 +46,11 @@ export function EditEmployeeForm({ setDialogOpen, employee, onEmployeeUpdated }:
   const { toast } = useToast();
   const [isLoading, setIsLoading] = React.useState(false);
   
-  const form = useForm<z.infer<typeof FormSchema>>({
+  const form = useForm<z.input<typeof FormSchema>, any, z.infer<typeof FormSchema>>({
     resolver: zodResolver(FormSchema),
     defaultValues: {
       name: employee.name,
-      role: employee.role,
+      role: employee.role === 'admin' ? 'admin' : 'cashier',
     },
   });
 

@@ -42,7 +42,7 @@ export const catalogAssistantFlow = ai.defineFlow(
       .replace('{{productContext.price}}', String(input.productContext.price))
       .replace(
         '{{productContext.description}}',
-        input.productContext.description
+        input.productContext.description || ''
       )
       .replace('{{userQuestion}}', input.userQuestion);
 

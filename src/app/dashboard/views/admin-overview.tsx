@@ -388,7 +388,7 @@ export default function AdminOverview() {
       ]);
 
       autoTable(doc, {
-        startY: (doc as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 10,
+        startY: (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 10,
         head: [['Tanggal', 'Pelanggan', 'Item', 'Total']],
         body: tableData,
         headStyles: { fillColor: [41, 128, 185] },

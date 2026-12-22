@@ -4,6 +4,7 @@ import { internalSendWhatsapp } from '@/lib/server/whatsapp';
 import { getTransactionFeeSettings } from '@/lib/server/app-settings';
 import { isRetailTopUpAmount, pickRetailUniqueCode } from '@/lib/topup-unique';
 import { formatWhatsappNumber } from '@/lib/utils';
+import { retailProofStoreId } from '@/lib/server/r2';
 
 // Pengajuan top-up token. Server yang menentukan kode unik retail
 // (7000..7999, lihat lib/topup-unique.ts — rentang terpisah dari
@@ -30,6 +31,15 @@ export async function POST(req: NextRequest) {
     const amount = Math.round(Number(body.amount) || 0);
     const proofUrl = body.proofUrl ? String(body.proofUrl) : null;
     const method = body.paymentMethod === 'qris' ? 'qris' : 'bank-transfer';
+
+    // Bukti privat R2 harus milik toko ini sendiri (r2://retail/topups/
+    // {storeId}/...); URL Firebase lama tetap diterima apa adanya.
+    if (proofUrl?.startsWith('r2://') && retailProofStoreId(proofUrl) !== storeId) {
+      return NextResponse.json(
+        { error: 'Bukti pembayaran tidak valid untuk toko ini.' },
+        { status: 400 },
+      );
+    }
 
     if (!storeId || !isRetailTopUpAmount(amount) || (method !== 'qris' && !proofUrl)) {
       return NextResponse.json(
@@ -117,7 +127,7 @@ export async function POST(req: NextRequest) {
 
     (async () => {
       try {
-        const adminMessage = `*Permintaan Top-up Baru*\n\nToko: *${newRequestData.storeName}*\nPengaju: *${newRequestData.userName}*\nJumlah: *Rp ${picked.totalAmount.toLocaleString('id-ID')}* (+${tokensToAdd.toLocaleString('id-ID')} Token)\nMetode: *${method === 'qris' ? 'QRIS' : 'Transfer Bank'}*\nStatus: *Pending*\n\n${proofUrl ? `Lihat bukti: ${proofUrl}` : 'Verifikasi otomatis dari mutasi GoPay.'}`;
+        const adminMessage = `*Permintaan Top-up Baru*\n\nToko: *${newRequestData.storeName}*\nPengaju: *${newRequestData.userName}*\nJumlah: *Rp ${picked.totalAmount.toLocaleString('id-ID')}* (+${tokensToAdd.toLocaleString('id-ID')} Token)\nMetode: *${method === 'qris' ? 'QRIS' : 'Transfer Bank'}*\nStatus: *Pending*\n\n${proofUrl ? (proofUrl.startsWith('r2://') ? 'Bukti pembayaran: lihat di panel Superadmin.' : `Lihat bukti: ${proofUrl}`) : 'Verifikasi otomatis dari mutasi GoPay.'}`;
         await internalSendWhatsapp(adminMessage, undefined, true);
         const userWhatsapp = user?.whatsapp;
         if (userWhatsapp) {

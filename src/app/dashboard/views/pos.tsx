@@ -11,7 +11,7 @@ import {
 } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import type { Product, Customer, CartItem, Transaction, Table } from '@/lib/types';
+import type { Product, Customer, CartItem, Transaction } from '@/lib/types';
 import {
   Search,
   PlusCircle,
@@ -103,7 +103,7 @@ function NoteDialog({ open, onOpenChange, note, onSave }: { open: boolean, onOpe
                 <Textarea 
                     value={currentNote}
                     onChange={(e) => setCurrentNote(e.target.value)}
-                    placeholder="Contoh: ekstra pedas, tanpa gula, dll."
+                    placeholder="Contoh: warna hitam ukuran L, bungkus kado, dll."
                     rows={4}
                 />
                 <DialogFooter>
@@ -117,7 +117,7 @@ function NoteDialog({ open, onOpenChange, note, onSave }: { open: boolean, onOpe
 export default function POS({ onPrintRequest }: POSProps) {
   const { currentUser, activeStore, pradanaTokenBalance, refreshPradanaTokenBalance } = useAuth();
   const { dashboardData, isLoading, refreshData } = useDashboard();
-  const { products, customers, tables, feeSettings } = dashboardData;
+  const { products, customers, feeSettings } = dashboardData;
   const router = useRouter();
   const searchParams = useSearchParams();
   const { toast } = useToast();

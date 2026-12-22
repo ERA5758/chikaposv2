@@ -15,7 +15,7 @@ export const SettingsRecommendationOutputSchema = z.object({
 });
 export type SettingsRecommendationOutput = z.infer<typeof SettingsRecommendationOutputSchema>;
 
-const PROMPT_TEMPLATE = `Anda adalah Chika, seorang konsultan bisnis F&B yang ahli. Berdasarkan deskripsi bisnis ({{businessDescription}}) dari toko bernama {{activeStoreName}}, berikan 2-3 rekomendasi pengaturan yang paling relevan dan berdampak untuk mereka coba.
+const PROMPT_TEMPLATE = `Anda adalah Chika, seorang konsultan bisnis retail yang ahli. Berdasarkan deskripsi bisnis ({{businessDescription}}) dari toko bernama {{activeStoreName}}, berikan 2-3 rekomendasi pengaturan yang paling relevan dan berdampak untuk mereka coba.
 
 Fokus pada pengaturan yang praktis, seperti:
 - Mengubah gaya notifikasi pesanan siap (fakta menarik vs. pantun).
@@ -25,6 +25,14 @@ Fokus pada pengaturan yang praktis, seperti:
 
 Setiap rekomendasi harus berupa satu kalimat singkat dan dapat ditindaklanjuti dalam Bahasa Indonesia.`;
 
+const prompt = ai.definePrompt({
+  name: 'settingsRecommendationPrompt',
+  model: 'openai/gpt-4o',
+  input: { schema: SettingsRecommendationInputSchema },
+  output: { schema: SettingsRecommendationOutputSchema },
+  prompt: PROMPT_TEMPLATE,
+});
+
 export const settingsRecommendationFlow = ai.defineFlow(
   {
     name: 'settingsRecommendationFlow',
@@ -32,14 +40,7 @@ export const settingsRecommendationFlow = ai.defineFlow(
     outputSchema: SettingsRecommendationOutputSchema,
   },
   async (input) => {
-    const { output } = await ai.generate({
-      model: 'openai/gpt-4o', // Corrected from gemini-pro to an OpenAI model
-      prompt: PROMPT_TEMPLATE,
-      input: input,
-      output: {
-        schema: SettingsRecommendationOutputSchema,
-      },
-    });
+    const { output } = await prompt(input);
 
     if (!output) {
       throw new Error('AI did not return a valid recommendation.');

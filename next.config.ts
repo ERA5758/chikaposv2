@@ -1,14 +1,22 @@
 
 import type {NextConfig} from 'next';
 
+// Host publik Cloudflare R2 (foto produk & QRIS toko retail) untuk
+// next/image: subdomain r2.dev selalu diizinkan; domain sendiri diambil
+// dari R2_PUBLIC_BASE_URL bila terpasang. URL Firebase lama tetap di
+// remotePatterns di bawah.
+const r2PublicHost = (() => {
+  try {
+    return process.env.R2_PUBLIC_BASE_URL
+      ? new URL(process.env.R2_PUBLIC_BASE_URL).hostname
+      : null;
+  } catch {
+    return null;
+  }
+})();
+
 const nextConfig: NextConfig = {
   /* config options here */
-  typescript: {
-    ignoreBuildErrors: true,
-  },
-  eslint: {
-    ignoreDuringBuilds: true,
-  },
   images: {
     remotePatterns: [
       {
@@ -46,7 +54,23 @@ const nextConfig: NextConfig = {
         hostname: 'firebasestorage.googleapis.com',
         port: '',
         pathname: '/**',
-      }
+      },
+      {
+        protocol: 'https',
+        hostname: '**.r2.dev',
+        port: '',
+        pathname: '/**',
+      },
+      ...(r2PublicHost
+        ? [
+            {
+              protocol: 'https' as const,
+              hostname: r2PublicHost,
+              port: '',
+              pathname: '/**',
+            },
+          ]
+        : []),
     ],
   },
   // Core next settings
@@ -63,6 +87,9 @@ const nextConfig: NextConfig = {
     '@genkit-ai/google-genai',
     'zod',
   ],
+
+  // Konfigurasi turbopack kosong untuk membungkam peringatan webpack (Next 16)
+  turbopack: {},
 
   webpack: (config, { isServer }) => {
     if (!isServer) {

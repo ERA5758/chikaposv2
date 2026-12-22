@@ -66,6 +66,14 @@ Ini adalah FASE TERAKHIR. Jika Anda sudah mengumpulkan SEMUA informasi yang dipe
   - *Kontak Pengguna:* (Ambil dari input jika ada, jika tidak, tulis 'Belum ada')
 `;
 
+const prompt = ai.definePrompt({
+  name: 'consultWithChikaPrompt',
+  model: 'openai/gpt-4o',
+  input: { schema: AppConsultantInputSchema },
+  output: { schema: AppConsultantOutputSchema },
+  prompt: PROMPT_TEMPLATE,
+});
+
 export const consultWithChikaFlow = ai.defineFlow(
     {
       name: 'consultWithChikaFlow',
@@ -73,14 +81,7 @@ export const consultWithChikaFlow = ai.defineFlow(
       outputSchema: AppConsultantOutputSchema,
     },
     async (input) => {
-      const { output } = await ai.generate({
-        model: 'openai/gpt-4o',
-        prompt: PROMPT_TEMPLATE,
-        input: input,
-        output: {
-          schema: AppConsultantOutputSchema,
-        },
-      });
+      const { output } = await prompt(input);
   
       if (!output) {
         throw new Error('AI did not return a valid response.');

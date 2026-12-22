@@ -7,6 +7,35 @@ baru dilunasi di kasir. Produk saudara untuk kuliner adalah
 Chika POS F&B (`chikafnbv2`, alur dapur) — positioning dan fitur
 khas keduanya tidak dicampur.
 
+## Satu Firestore, satu panel superadmin
+
+Kedua produk berbagi satu project Firebase/Firestore dan koleksi
+yang sama (`stores`, `users`, `topUpRequests`, `appSettings`,
+`tokenAdjustments`, `superadminAuditLogs`). Panel `/superadmin`
+adalah panel yang sama untuk keduanya — pengaturan platform
+(QRIS, rekening bank, biaya transaksi, WhatsApp, promo login)
+satu untuk F&B + retail, membuka panel dari aplikasi mana pun
+mengelola data yang sama. Jenis toko ditandai `stores.storeType`
+(`'retail'` diisi registrasi aplikasi ini, `'fnb'` dari aplikasi
+F&B; toko lama tanpa penanda = belum terklasifikasi, bisa
+ditetapkan manual dari panel). Dashboard retail tidak memuat
+toko `fnb`.
+
+**Peringatan rules:** `firestore.rules`/`storage.rules` kedua repo
+menargetkan project yang sama, jadi deploy dari satu repo menimpa
+yang lain. File rules di repo ini adalah gabungan (union) F&B +
+retail; repo `chikafnbv2` harus menyalin union yang sama sebelum
+deploy rules dari sana, agar perlindungan kedua produk tidak
+saling menghapus.
+
+Gambar diunggah ke Cloudflare R2 lewat `/api/upload` (kompres WebP
+maks 1200px, kunci berprefix `retail/`, bukti top-up privat
+`r2://retail/topups/...`). Env yang dibutuhkan: `R2_ACCOUNT_ID`,
+`R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`,
+`R2_PUBLIC_BASE_URL`. Boleh bucket yang sama dengan F&B (prefix
+mencegah tercampur); bila env belum lengkap, upload jatuh kembali
+ke Firebase Storage.
+
 ## QRIS dinamis
 
 - **QRIS toko**: toko menyimpan payload QRIS statisnya di
@@ -17,7 +46,7 @@ khas keduanya tidak dicampur.
   Dana masuk langsung ke merchant toko; kasir tetap konfirmasi
   manual. Ini bukan payment gateway.
 - **Top-up token QRIS platform**: superadmin mengisi payload QRIS
-  platform + Merchant ID GoPay di `/superadmin-qris` (tersimpan
+  platform + Merchant ID GoPay di panel `/superadmin` tab Pengaturan (tersimpan
   server-side di `appSettings/qrisConfig`, tidak terbaca klien
   toko). Dialog top-up menampilkan QR nominal unik; pembayaran
   terdeteksi dari mutasi GoPay Merchant dan token bertambah

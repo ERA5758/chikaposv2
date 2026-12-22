@@ -1,79 +1,71 @@
-// A basic service worker for caching assets
+// Service worker Chika POS.
+// Halaman (HTML) selalu diambil dari jaringan dulu supaya deploy baru
+// langsung tampil; cache hanya cadangan saat offline. Aset statis
+// Next.js yang immutable boleh cache-first. Versi cache dinaikkan
+// setiap strategi berubah agar cache lama terhapus.
+const CACHE_NAME = 'chika-pos-cache-v2';
+const OFFLINE_URLS = ['/offline.html', '/manifest.json', '/icon.svg'];
 
-const CACHE_NAME = 'chika-pos-cache-v1';
-const urlsToCache = [
-  '/',
-  '/dashboard',
-  '/login',
-  '/manifest.json',
-  '/icon.svg'
-];
-
-// Install a service worker
-self.addEventListener('install', event => {
-  // Perform install steps
+self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME)
-      .then(function(cache) {
-        console.log('Opened cache');
-        return cache.addAll(urlsToCache);
-      })
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(OFFLINE_URLS)),
   );
+  self.skipWaiting();
 });
 
-// Cache and return requests
-self.addEventListener('fetch', event => {
-  event.respondWith(
-    caches.match(event.request)
-      .then(function(response) {
-        // Cache hit - return response
-        if (response) {
-          return response;
-        }
-
-        // IMPORTANT: Clone the request. A request is a stream and
-        // can only be consumed once. Since we are consuming this
-        // once by cache and once by the browser for fetch, we need
-        // to clone the response.
-        const fetchRequest = event.request.clone();
-
-        return fetch(fetchRequest).then(
-          function(response) {
-            // Check if we received a valid response
-            if(!response || response.status !== 200 || response.type !== 'basic') {
-              return response;
-            }
-
-            // IMPORTANT: Clone the response. A response is a stream
-            // and because we want the browser to consume the response
-            // as well as the cache consuming the response, we need
-            // to clone it so we have two streams.
-            const responseToCache = response.clone();
-
-            caches.open(CACHE_NAME)
-              .then(function(cache) {
-                cache.put(event.request, responseToCache);
-              });
-
-            return response;
-          }
-        );
-      })
-    );
-});
-
-// Update a service worker
-self.addEventListener('activate', event => {
-  const cacheWhitelist = [CACHE_NAME];
+self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then(cacheNames => {
-      return Promise.all(
-        cacheNames.map(cacheName => {
-          if (cacheWhitelist.indexOf(cacheName) === -1) {
-            return caches.delete(cacheName);
-          }
-        })
-      );
-    })
+    caches.keys().then((cacheNames) =>
+      Promise.all(
+        cacheNames
+          .filter((name) => name !== CACHE_NAME)
+          .map((name) => caches.delete(name)),
+      ),
+    ),
+  );
+  self.clients.claim();
+});
+
+self.addEventListener('fetch', (event) => {
+  const { request } = event;
+  if (request.method !== 'GET') return;
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
+  // API tidak pernah di-cache.
+  if (url.pathname.startsWith('/api/')) return;
+
+  // Aset build immutable: cache-first aman karena nama file berubah
+  // setiap deploy.
+  if (url.pathname.startsWith('/_next/static/')) {
+    event.respondWith(
+      caches.match(request).then(
+        (cached) =>
+          cached ||
+          fetch(request).then((response) => {
+            const clone = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+            return response;
+          }),
+      ),
+    );
+    return;
+  }
+
+  // Navigasi & halaman: jaringan dulu, cache hanya bila offline.
+  event.respondWith(
+    fetch(request)
+      .then((response) => {
+        if (response.status === 200 && request.mode === 'navigate') {
+          const clone = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+        }
+        return response;
+      })
+      .catch(async () => {
+        const cached = await caches.match(request);
+        if (cached) return cached;
+        if (request.mode === 'navigate') return caches.match('/offline.html');
+        throw new Error('offline');
+      }),
   );
 });

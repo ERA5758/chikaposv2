@@ -42,7 +42,7 @@ import { cn } from '@/lib/utils';
 import { useAuth } from '@/contexts/auth-context';
 import { useDashboard } from '@/contexts/dashboard-context';
 import { db, auth } from '@/lib/firebase';
-import { doc, writeBatch, getDoc, updateDoc, runTransaction, increment } from 'firebase/firestore';
+import { doc, writeBatch, updateDoc, runTransaction, increment } from 'firebase/firestore';
 import { useToast } from '@/hooks/use-toast';
 import {
   AlertDialog,
@@ -396,11 +396,6 @@ export default function Transactions({ onDetailRequest, onPrintRequest }: Transa
         const transactionRef = doc(db, 'stores', activeStore.id, 'transactions', transactionToComplete.id);
         batch.update(transactionRef, { status: 'Selesai' });
 
-        if (transactionToComplete.tableId) {
-            const tableRef = doc(db, 'stores', activeStore.id, 'tables', transactionToComplete.tableId);
-            const tableDoc = await getDoc(tableRef);
-            if (tableDoc.exists()) batch.update(tableRef, { status: 'Menunggu Dibersihkan' });
-        }
         await batch.commit();
         toast({ title: 'Pesanan Selesai!', description: `Status pesanan untuk ${transactionToComplete.customerName} telah diperbarui.`});
         refreshData();
@@ -454,6 +449,64 @@ export default function Transactions({ onDetailRequest, onPrintRequest }: Transa
           </CardHeader>
           <CardContent>
             <TooltipProvider>
+            {/* Daftar kartu khusus HP: tabel lebar tidak muat di layar kecil.
+                Ketuk kartu untuk detail; Bayar/Selesaikan tetap bisa dari kartu. */}
+            <div className="space-y-2 sm:hidden">
+              {isLoading ? (
+                Array.from({ length: 5 }).map((_, i) => <Skeleton key={i} className="h-20 w-full" />)
+              ) : paginatedTransactions.length === 0 ? (
+                <p className="py-8 text-center text-sm text-muted-foreground">Tidak ada transaksi pada filter ini.</p>
+              ) : (
+                paginatedTransactions.map((transaction) => (
+                  <div key={transaction.id} className="rounded-xl border p-3">
+                    <button
+                      type="button"
+                      onClick={() => onDetailRequest(transaction)}
+                      className="w-full text-left"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="truncate font-medium">{transaction.customerName}</p>
+                          <p className="text-xs text-muted-foreground">
+                            Nota {String(transaction.receiptNumber).padStart(6, '0')} ·{' '}
+                            {new Date(transaction.createdAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })}
+                          </p>
+                        </div>
+                        <Badge
+                          variant={transaction.status === 'Selesai' || transaction.status === 'Selesai Dibayar' ? 'secondary' : 'default'}
+                          className={cn(
+                            'shrink-0',
+                            transaction.status === 'Diproses' && 'bg-amber-500/20 text-amber-800 border-amber-500/50',
+                            (transaction.status === 'Selesai' || transaction.status === 'Selesai Dibayar') && 'bg-green-500/20 text-green-800 border-green-500/50',
+                            transaction.paymentMethod === 'Belum Dibayar' && transaction.status !== 'Dibatalkan' && 'bg-orange-500/20 text-orange-800 border-orange-500/50',
+                            transaction.status === 'Dibatalkan' && 'bg-red-500/20 text-red-800 border-red-500/50',
+                          )}
+                        >
+                          {transaction.paymentMethod === 'Belum Dibayar' && transaction.status !== 'Dibatalkan' ? 'Belum Dibayar' : transaction.status}
+                        </Badge>
+                      </div>
+                      <div className="mt-2 flex items-center justify-between gap-2">
+                        <span className="truncate text-xs text-muted-foreground">{transaction.paymentMethod}</span>
+                        <span className="shrink-0 font-mono font-semibold">
+                          Rp {transaction.totalAmount.toLocaleString('id-ID')}
+                        </span>
+                      </div>
+                    </button>
+                    {((transaction.paymentMethod === 'Belum Dibayar' && transaction.status !== 'Dibatalkan') || transaction.status === 'Diproses') && (
+                      <div className="mt-2 flex justify-end gap-2">
+                        {transaction.paymentMethod === 'Belum Dibayar' && (
+                          <Button size="sm" onClick={() => setTransactionToPay(transaction)}>Bayar</Button>
+                        )}
+                        {transaction.status === 'Diproses' && (
+                          <Button size="sm" variant="outline" onClick={() => setTransactionToComplete(transaction)}>Selesaikan</Button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+            <div className="hidden sm:block">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -517,6 +570,7 @@ export default function Transactions({ onDetailRequest, onPrintRequest }: Transa
                 )}
               </TableBody>
             </Table>
+            </div>
             </TooltipProvider>
              <div className="flex items-center justify-between mt-4">
                 <span className="text-sm text-muted-foreground">Halaman {currentPage} dari {totalPages}</span>

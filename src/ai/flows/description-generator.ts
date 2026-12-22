@@ -35,6 +35,14 @@ Contoh untuk "Kopi Susu Gula Aren":
 
 Hasilkan deskripsi untuk {{productName}} dan kembalikan dalam format JSON yang valid.`;
 
+const prompt = ai.definePrompt({
+  name: 'descriptionGeneratorPrompt',
+  model: 'openai/gpt-4o',
+  input: { schema: DescriptionGeneratorInputSchema },
+  output: { schema: DescriptionGeneratorOutputSchema },
+  prompt: promptText,
+});
+
 export const descriptionGeneratorFlow = ai.defineFlow(
   {
     name: 'descriptionGeneratorFlow',
@@ -42,14 +50,7 @@ export const descriptionGeneratorFlow = ai.defineFlow(
     outputSchema: DescriptionGeneratorOutputSchema,
   },
   async (input) => {
-    const { output } = await ai.generate({
-      model: 'openai/gpt-4o',
-      prompt: promptText,
-      input: input,
-      output: {
-        schema: DescriptionGeneratorOutputSchema,
-      },
-    });
+    const { output } = await prompt(input);
     
     if (!output) {
       throw new Error('AI did not return a valid description.');

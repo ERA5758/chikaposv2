@@ -30,6 +30,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { auth, db, storage } from '@/lib/firebase';
 import { addDoc, collection } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
+import { uploadImageToR2, isR2NotConfigured } from '@/lib/upload-image';
 import Image from 'next/image';
 import { Textarea } from '../ui/textarea';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
@@ -138,12 +139,19 @@ export function AddProductForm({ setDialogOpen, userRole, onProductAdded, active
 
         const costPrice = !isAdmin ? data.price : data.costPrice;
     
-        const fileExtension = imageFile.name.split('.').pop();
-        const safeFileName = `${Date.now()}-${Math.random().toString(36).substring(2)}.${fileExtension}`;
-
-        const imageRef = ref(storage, `products/${activeStore.id}/${safeFileName}`);
-        await uploadBytes(imageRef, imageFile);
-        const imageUrl = await getDownloadURL(imageRef);
+        // R2 lewat server (kompres WebP di perangkat); Firebase Storage
+        // hanya bila env R2_* di server belum lengkap.
+        let imageUrl: string;
+        try {
+            imageUrl = await uploadImageToR2(imageFile, 'products', activeStore.id);
+        } catch (e) {
+            if (!isR2NotConfigured(e)) throw e;
+            const fileExtension = imageFile.name.split('.').pop();
+            const safeFileName = `${Date.now()}-${Math.random().toString(36).substring(2)}.${fileExtension}`;
+            const imageRef = ref(storage, `products/${activeStore.id}/${safeFileName}`);
+            await uploadBytes(imageRef, imageFile);
+            imageUrl = await getDownloadURL(imageRef);
+        }
 
         await addDoc(collection(db, 'stores', activeStore.id, 'products'), {
             name: data.name,

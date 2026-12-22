@@ -1,10 +1,15 @@
 rules_version = '2';
 
-// Chika POS Retail — file per toko.
-// Jalur yang dipakai aplikasi:
+// Chika POS — GABUNGAN F&B + Retail (satu project Firebase; deploy
+// dari repo mana pun menimpa yang lain, file ini union keduanya).
+// File per toko.
+// Penyimpanan utama gambar sekarang Cloudflare R2 lewat /api/upload
+// (kunci retail/...); rules ini menjaga jalur fallback Firebase Storage
+// (bila env R2_* belum lengkap) dan file lama yang URL-nya masih tampil.
+// Jalur fallback yang dipakai aplikasi:
 //   products/{storeId}/...       foto produk
 //   qris_images/{storeId}/...    gambar QRIS toko
-//   top-up-proofs/{storeId}/...  bukti transfer top-up
+//   top-up-proofs/{storeId}/...  bukti transfer top-up (gambar/PDF)
 // Foto produk dan QRIS tampil di katalog publik, jadi boleh dibaca
 // siapa saja yang punya URL-nya. Bukti top-up hanya untuk anggota
 // toko tersebut dan superadmin. Semua unggahan wajib login dan
@@ -41,6 +46,13 @@ service firebase.storage {
         request.resource.size < 10 * 1024 * 1024;
     }
 
+    // Bukti top-up boleh PDF (pilihan file di dialog top-up menerima PDF).
+    function isProof() {
+      return (request.resource.contentType.matches('image/.*') ||
+        request.resource.contentType == 'application/pdf') &&
+        request.resource.size < 10 * 1024 * 1024;
+    }
+
     match /products/{storeId}/{fileName} {
       allow read: if true;
       allow write: if isStoreMember(storeId) && isImage();
@@ -53,7 +65,7 @@ service firebase.storage {
 
     match /top-up-proofs/{storeId}/{fileName} {
       allow read: if isSuperAdmin() || isStoreMember(storeId);
-      allow write: if isStoreMember(storeId) && isImage();
+      allow write: if isStoreMember(storeId) && isProof();
     }
 
     match /{allPaths=**} {

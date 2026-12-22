@@ -17,6 +17,7 @@ import { Loader, Banknote, History, Send, Copy, Coins, QrCode as QrCodeIcon, Lan
 import { useAuth } from '@/contexts/auth-context';
 import { db } from '@/lib/firebase';
 import { getStorage, ref, uploadBytes, getDownloadURL } from "firebase/storage";
+import { uploadImageToR2, isR2NotConfigured } from "@/lib/upload-image";
 import { collection, query, orderBy, onSnapshot } from 'firebase/firestore';
 import type { TopUpRequest } from '@/lib/types';
 import { getBankAccountSettings, type BankAccountSettings } from '@/lib/bank-account-settings';
@@ -109,11 +110,20 @@ export function TopUpDialog({ setDialogOpen }: TopUpDialogProps) {
         throw new Error("Authentication failed. Please log in again.");
       }
       
-      // Retail belum memakai R2: bukti top-up ke Firebase Storage.
-      const storage = getStorage();
-      const proofRef = ref(storage, `top-up-proofs/${activeStore.id}/${Date.now()}-${proofFile.name}`);
-      const uploadResult = await uploadBytes(proofRef, proofFile);
-      const proofUrl = await getDownloadURL(uploadResult.ref);
+      // Bukti top-up privat ke R2 lewat server (tersimpan sebagai
+      // r2://retail/topups/...); Firebase Storage hanya bila env R2_*
+      // di server belum lengkap.
+      let proofUrl: string;
+      try {
+        proofUrl = await uploadImageToR2(proofFile, 'top-up-proofs', activeStore.id);
+      } catch (e) {
+        if (!isR2NotConfigured(e)) throw e;
+        const storage = getStorage();
+        const safeName = proofFile.name.replace(/[^A-Za-z0-9._-]/g, '_');
+        const proofRef = ref(storage, `top-up-proofs/${activeStore.id}/${Date.now()}-${safeName}`);
+        const uploadResult = await uploadBytes(proofRef, proofFile);
+        proofUrl = await getDownloadURL(uploadResult.ref);
+      }
 
 
       const response = await fetch('/api/top-up', {

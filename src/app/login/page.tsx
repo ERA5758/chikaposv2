@@ -66,7 +66,15 @@ export default function LoginPage() {
 
   const { toast } = useToast();
   const router = useRouter();
-  const { login } = useAuth();
+  const { login, currentUser } = useAuth();
+
+  // Setelah sesi terbaca: superadmin platform ke panel /superadmin
+  // (tidak terikat toko), pengguna toko ke dashboard kasir.
+  React.useEffect(() => {
+    if (currentUser) {
+      router.replace(currentUser.role === 'superadmin' ? '/superadmin' : '/dashboard');
+    }
+  }, [currentUser, router]);
 
   const form = useForm<z.infer<typeof loginSchema>>({
     resolver: zodResolver(loginSchema),
@@ -87,7 +95,8 @@ export default function LoginPage() {
     setIsLoginLoading(true);
     try {
       await login(values.email, values.password);
-      router.push('/dashboard');
+      // Tujuan akhir ditentukan efek di atas setelah peran terbaca
+      // (superadmin -> /superadmin, pengguna toko -> /dashboard).
     } catch (error) {
         let errorMessage = "Terjadi kesalahan. Silakan coba lagi.";
         if (error instanceof FirebaseError) {
@@ -149,7 +158,7 @@ export default function LoginPage() {
         <Card>
           <CardHeader className="text-center">
               <CardTitle className="text-2xl font-headline tracking-wider">SELAMAT DATANG</CardTitle>
-              <CardDescription>Masukkan email dan password Anda.</CardDescription>
+              <CardDescription>Masuk untuk mengelola kasir, stok produk, dan pending order toko retail Anda.</CardDescription>
           </CardHeader>
           <CardContent>
               <Form {...form}>

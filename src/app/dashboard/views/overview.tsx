@@ -71,7 +71,8 @@ const chartConfig = {
 };
 
 function BirthdayFollowUpDialog({ customer, open, onOpenChange }: { customer: Customer, open: boolean, onOpenChange: (open: boolean) => void }) {
-    const { feeSettings, activeStore } = useDashboard();
+    const { dashboardData: { feeSettings } } = useDashboard();
+    const { activeStore } = useAuth();
     const { toast } = useToast();
     const [discount, setDiscount] = React.useState(15);
     const [message, setMessage] = React.useState('');

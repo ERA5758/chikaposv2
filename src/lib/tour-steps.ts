@@ -12,11 +12,11 @@ export const tourSteps: Step[] = [
   },
   {
     target: '[data-tour="sidebar-pos"]',
-    content: 'Gunakan menu Kasir POS untuk mengelola meja dan mencatat transaksi penjualan harian Anda.',
+    content: 'Gunakan menu Kasir POS untuk mencatat transaksi penjualan harian Anda.',
   },
   {
-    target: '[data-tour="sidebar-kitchen"]',
-    content: 'Menu Dapur menampilkan pesanan yang sedang aktif dan perlu disiapkan.',
+    target: '[data-tour="sidebar-pending-orders"]',
+    content: 'Menu Pending Order menampung pesanan yang belum diambil atau belum lunas, lengkap dengan DP dan tenggat ambilnya.',
   },
   {
     target: '[data-tour="sidebar-transactions"]',
@@ -24,7 +24,7 @@ export const tourSteps: Step[] = [
   },
   {
     target: '[data-tour="sidebar-products"]',
-    content: 'Kelola semua produk atau item menu Anda, termasuk harga, stok, dan kategori di sini. Langkah pertama yang baik adalah menambahkan produk Anda!',
+    content: 'Kelola semua produk toko Anda, termasuk harga, stok, dan kategori di sini. Langkah pertama yang baik adalah menambahkan produk Anda!',
   },
   {
     target: '[data-tour="sidebar-customers"]',
@@ -56,7 +56,7 @@ export const tourSteps: Step[] = [
   },
   {
     target: '[data-tour="sidebar-catalog"]',
-    content: 'Atur menu digital publik Anda di sini. Pelanggan bisa melihat menu Anda secara online melalui link atau QR code.',
+    content: 'Atur katalog publik Anda di sini. Pelanggan bisa melihat produk dan memesan secara online melalui link atau QR code.',
   },
   {
     target: '[data-tour="top-up-button"]',

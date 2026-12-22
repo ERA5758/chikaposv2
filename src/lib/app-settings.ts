@@ -1,11 +1,13 @@
 'use client';
 
-// This file is DEPRECATED and its logic has been moved.
-// The `deductAiUsageFee` function now resides in `src/lib/server/app-settings.ts` for server-side execution.
-// The client-side dialog (`AIConfirmationDialog`) no longer handles deductions directly.
+// Pengaturan biaya platform di sisi klien.
+// Logika pemotongan token (deductAiUsageFee) ada di
+// src/lib/server/app-settings.ts dan hanya berjalan di server.
+// Tipe TransactionFeeSettings didefinisikan satu kali di src/lib/types.ts.
 
-// You can safely delete this file if no other components are using it.
-// For now, we'll keep the type definition and default object for any remaining client-side type dependencies.
+import type { TransactionFeeSettings } from './types';
+
+export type { TransactionFeeSettings };
 
 export const defaultFeeSettings: TransactionFeeSettings = {
   tokenValueRp: 1000,
@@ -17,6 +19,11 @@ export const defaultFeeSettings: TransactionFeeSettings = {
   aiBusinessPlanFee: 25,
   aiSessionFee: 5,
   aiSessionDurationMinutes: 30,
+  catalogMonthlyFee: 150,
+  catalogSixMonthFee: 800,
+  catalogYearlyFee: 1500,
+  catalogTrialFee: 0,
+  catalogTrialDurationMonths: 1,
+  taxPercentage: 0,
+  serviceFeePercentage: 0,
 };
-
-export type TransactionFeeSettings = typeof defaultFeeSettings;

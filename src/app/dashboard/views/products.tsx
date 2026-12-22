@@ -180,7 +180,7 @@ export default function Products() {
   const { dashboardData, isLoading, refreshData } = useDashboard();
   const { products, feeSettings } = dashboardData || {};
   
-  const userRole = currentUser?.role || 'cashier';
+  const userRole: 'admin' | 'cashier' = currentUser?.role === 'admin' ? 'admin' : 'cashier';
   const isAdmin = userRole === 'admin';
 
   const [isAddDialogOpen, setIsAddDialogOpen] = React.useState(false);

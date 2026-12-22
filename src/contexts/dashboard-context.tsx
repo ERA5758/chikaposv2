@@ -2,11 +2,11 @@
 'use client';
 import { createContext, useContext, useState, useEffect, useCallback, ReactNode, useRef } from 'react';
 import { db } from '@/lib/firebase';
-import { collection, getDocs, query, orderBy, onSnapshot, Unsubscribe, where, QuerySnapshot, DocumentData } from 'firebase/firestore';
+import { collection, getDocs, query, orderBy, onSnapshot, Unsubscribe, where, QuerySnapshot, DocumentData, CollectionReference } from 'firebase/firestore';
 import { useAuth } from '@/contexts/auth-context';
 import { useToast } from '@/hooks/use-toast';
 import { defaultFeeSettings } from '@/lib/types';
-import type { User, RedemptionOption, Product, Store, Customer, Transaction, PendingOrder, Table, ChallengePeriod, TransactionFeeSettings } from '@/lib/types';
+import type { User, RedemptionOption, Product, Store, Customer, Transaction, PendingOrder, ChallengePeriod, TransactionFeeSettings } from '@/lib/types';
 
 interface DashboardContextType {
   dashboardData: {
@@ -17,7 +17,6 @@ interface DashboardContextType {
     pendingOrders: PendingOrder[];
     users: User[];
     redemptionOptions: RedemptionOption[];
-    tables: Table[];
     challengePeriods: ChallengePeriod[];
     feeSettings: TransactionFeeSettings;
   };
@@ -57,7 +56,6 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
   const [pendingOrders, setPendingOrders] = useState<PendingOrder[]>([]);
   const [users, setUsers] = useState<User[]>([]);
   const [redemptionOptions, setRedemptionOptions] = useState<RedemptionOption[]>([]);
-  const [tables, setTables] = useState<Table[]>([]);
   const [challengePeriods, setChallengePeriods] = useState<ChallengePeriod[]>([]);
   const [feeSettings, setFeeSettings] = useState<TransactionFeeSettings>(defaultFeeSettings);
   const [isLoading, setIsLoading] = useState(true);
@@ -78,6 +76,11 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
 
         // Isolasi antar-toko: pengguna biasa hanya memuat toko dan
         // karyawan tokonya sendiri; superadmin memuat semuanya.
+        // Firestore dipakai bersama Chika POS F&B: toko ber-storeType
+        // 'fnb' disaring keluar di bawah agar tidak tercampur di retail.
+        // Toko lama tanpa storeType tetap dimuat (tenant lama jangan
+        // terkunci) selama pengguna memang anggotanya, yang sudah
+        // dijamin query per pengguna ini.
         const storesQuery = isSuperAdmin
             ? collection(db, 'stores')
             : currentUser.role === 'admin'
@@ -88,7 +91,10 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
             : query(collection(db, 'users'), where('storeId', '==', storeId));
         const emptySnapshot = { docs: [] } as unknown as QuerySnapshot<DocumentData>;
 
-        let productCollectionRef, customerCollectionRef, redemptionOptionsCollectionRef, challengePeriodsCollectionRef;
+        let productCollectionRef: CollectionReference<DocumentData> | undefined,
+            customerCollectionRef: CollectionReference<DocumentData> | undefined,
+            redemptionOptionsCollectionRef: CollectionReference<DocumentData> | undefined,
+            challengePeriodsCollectionRef: CollectionReference<DocumentData> | undefined;
 
         if (storeId) {
              productCollectionRef = collection(db, 'stores', storeId, 'products');
@@ -107,15 +113,19 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
             challengePeriodsSnapshot,
         ] = await Promise.all([
             getDocs(storesQuery),
-            storeId ? getDocs(query(productCollectionRef, orderBy('name'))) : Promise.resolve(emptySnapshot),
-            storeId ? getDocs(query(customerCollectionRef, orderBy('joinDate', 'desc'))) : Promise.resolve(emptySnapshot),
+            productCollectionRef ? getDocs(query(productCollectionRef, orderBy('name'))) : Promise.resolve(emptySnapshot),
+            customerCollectionRef ? getDocs(query(customerCollectionRef, orderBy('joinDate', 'desc'))) : Promise.resolve(emptySnapshot),
             getDocs(usersQuery),
-            storeId ? getDocs(query(redemptionOptionsCollectionRef)) : Promise.resolve(emptySnapshot),
+            redemptionOptionsCollectionRef ? getDocs(query(redemptionOptionsCollectionRef)) : Promise.resolve(emptySnapshot),
             fetchTransactionFeeSettings(),
-            storeId ? getDocs(query(challengePeriodsCollectionRef, orderBy('createdAt', 'desc'))) : Promise.resolve(emptySnapshot),
+            challengePeriodsCollectionRef ? getDocs(query(challengePeriodsCollectionRef, orderBy('createdAt', 'desc'))) : Promise.resolve(emptySnapshot),
         ]);
 
-        setStores(storesSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Store)));
+        setStores(
+            storesSnapshot.docs
+                .map(doc => ({ id: doc.id, ...doc.data() } as Store))
+                .filter(store => store.storeType !== 'fnb')
+        );
         setProducts(productsSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Product)));
         const loadedUsers = usersSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as User));
         if (!loadedUsers.some(u => u.id === currentUser.id)) loadedUsers.push(currentUser);
@@ -157,7 +167,6 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
         setPendingOrders([]);
         setUsers([]);
         setRedemptionOptions([]);
-        setTables([]);
         setChallengePeriods([]);
         setFeeSettings(defaultFeeSettings);
         return;
@@ -176,7 +185,6 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
         const storeId = activeStore.id;
         
         const transactionsQuery = query(collection(db, 'stores', storeId, 'transactions'), orderBy('createdAt', 'desc'));
-        const tablesQuery = query(collection(db, 'stores', storeId, 'tables'), orderBy('name'));
         const pendingOrdersQuery = query(collection(db, 'pendingOrders'), where('storeId', '==', storeId));
 
         const unsubTransactions = onSnapshot(transactionsQuery, (snapshot) => {
@@ -190,8 +198,8 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
                   if (justAdded.some(t => t.status === 'Diproses')) {
                     playNotificationSound();
                     toast({
-                        title: "🔔 Pesanan Baru untuk Dapur!",
-                        description: `Ada pesanan baru yang perlu disiapkan.`,
+                        title: "🔔 Pesanan Baru Masuk!",
+                        description: `Ada transaksi baru yang perlu diproses.`,
                     });
                   }
               }
@@ -199,31 +207,6 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
             });
         }, (error) => console.error("Error listening to transactions: ", error));
 
-        const unsubTables = onSnapshot(tablesQuery, (snapshot) => {
-            const newTables = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Table));
-            
-            setTables(prevTables => {
-                // Only notify if there are previous tables to compare against
-                if (prevTables.length > 0) {
-                    const prevTableIds = new Set(prevTables.map(t => t.id));
-                    const newVirtualOrders = newTables.filter(t => 
-                        !prevTableIds.has(t.id) && t.isVirtual && t.currentOrder
-                    );
-
-                    if (newVirtualOrders.length > 0) {
-                        playNotificationSound();
-                        newVirtualOrders.forEach(table => {
-                             toast({
-                                title: "🔔 Pesanan Baru Masuk!",
-                                description: `Ada pesanan baru di ${table.name}.`,
-                            });
-                        });
-                    }
-                }
-                return newTables;
-            });
-        }, (error) => console.error("Error listening to tables: ", error));
-        
         const unsubPendingOrders = onSnapshot(pendingOrdersQuery, (snapshot) => {
             const hasNewOrders = snapshot.docChanges().some(change => 
                 change.type === 'added' && 
@@ -241,7 +224,7 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
             setPendingOrders(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as PendingOrder)));
         }, (error) => console.error("Error listening to pending orders: ", error));
 
-        unsubscribes = [unsubTransactions, unsubTables, unsubPendingOrders];
+        unsubscribes = [unsubTransactions, unsubPendingOrders];
     }
 
     return () => {
@@ -258,7 +241,6 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
         pendingOrders,
         users,
         redemptionOptions,
-        tables,
         challengePeriods,
         feeSettings,
     },

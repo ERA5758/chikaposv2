@@ -14,26 +14,10 @@ import {
 } from '@/components/ui/sidebar';
 import { Logo } from '@/components/dashboard/logo';
 import {
-  LayoutGrid,
-  BookOpenCheck,
-  Contact2,
   LogOut,
   Settings,
-  History,
-  Users,
-  Trophy,
-  Gift,
   CircleDollarSign,
-  Receipt,
   UserCircle,
-  BarChart4,
-  Store,
-  Wallet,
-  TrendingUp,
-  Map,
-  Newspaper,
-  ShoppingBasket,
-  ClipboardList,
 } from 'lucide-react';
 import * as React from 'react';
 import { Separator } from '@/components/ui/separator';
@@ -41,6 +25,7 @@ import { TopUpDialog } from '@/components/dashboard/top-up-dialog';
 import { Dialog, DialogTrigger } from '@/components/ui/dialog';
 import { useAuth } from '@/contexts/auth-context';
 import { ThemeSwitcher } from '@/components/dashboard/theme-switcher';
+import { MENU_GROUPS } from '@/components/dashboard/menu-groups';
 
 type MainSidebarProps = {
   pradanaTokenBalance: number;
@@ -67,49 +52,7 @@ export function MainSidebar({ pradanaTokenBalance }: MainSidebarProps) {
     router.push('/login');
   };
 
-  const menuGroups = [
-    {
-        group: 'Operasional',
-        icon: <Store />,
-        roles: ['admin', 'cashier'],
-        items: [
-            { view: 'overview', label: 'Overview', icon: <LayoutGrid />, roles: ['admin', 'cashier'] },
-            { view: 'pos', label: 'Kasir POS', icon: <ShoppingBasket />, roles: ['admin', 'cashier'], tourId: 'pos' },
-            { view: 'pending-orders', label: 'Pending Orders', icon: <ClipboardList />, roles: ['admin', 'cashier'] },
-            { view: 'transactions', label: 'Transaksi', icon: <History />, roles: ['admin', 'cashier'] },
-        ]
-    },
-    {
-        group: 'Manajemen',
-        icon: <Wallet />,
-        roles: ['admin', 'cashier'],
-        items: [
-            { view: 'products', label: 'Produk (Menu)', icon: <BookOpenCheck />, roles: ['admin', 'cashier'], tourId: 'products' },
-            { view: 'customers', label: 'Pelanggan', icon: <Contact2 />, roles: ['admin', 'cashier'] },
-            { view: 'employees', label: 'Karyawan', icon: <Users />, roles: ['admin'] },
-        ]
-    },
-    {
-        group: 'Analisis & Pertumbuhan',
-        icon: <TrendingUp />,
-        roles: ['admin'],
-        items: [
-            { view: 'customer-analytics', label: 'Analisis Pelanggan', icon: <BarChart4 />, roles: ['admin'] },
-            { view: 'promotions', label: 'Promosi', icon: <Gift />, roles: ['admin'], tourId: 'promotions' },
-            { view: 'challenges', label: 'Tantangan', icon: <Trophy />, roles: ['admin'] },
-            { view: 'ai-business-plan', label: 'AI Business Plan', icon: <Map />, roles: ['admin'] },
-        ]
-    },
-     {
-        group: 'Pengaturan Toko',
-        icon: <Settings />,
-        roles: ['admin'],
-        items: [
-            { view: 'receipt-settings', label: 'Pengaturan Struk', icon: <Receipt />, roles: ['admin'] },
-            { view: 'catalog', label: 'Katalog Publik', icon: <Newspaper />, roles: ['admin'], tourId: 'catalog' },
-        ]
-    },
-  ];
+  const menuGroups = MENU_GROUPS;
 
   const isAdmin = currentUser?.role === 'admin';
 
@@ -129,7 +72,7 @@ export function MainSidebar({ pradanaTokenBalance }: MainSidebarProps) {
               <Dialog open={isTopUpOpen} onOpenChange={setIsTopUpOpen}>
                 {isAdmin ? (
                     <DialogTrigger asChild>
-                        <div className="cursor-pointer rounded-md p-1 hover:bg-sidebar-accent">
+                        <div data-tour="top-up-button" className="cursor-pointer rounded-md p-1 hover:bg-sidebar-accent">
                             {tokenDisplay}
                         </div>
                     </DialogTrigger>
@@ -149,24 +92,24 @@ export function MainSidebar({ pradanaTokenBalance }: MainSidebarProps) {
         <SidebarMenu>
           {menuGroups.map((group) => {
             if (!currentUser) return null;
-            const visibleItems = group.items.filter(item => item.roles.includes(currentUser.role));
+            const visibleItems = group.items.filter(item => (item.roles as string[]).includes(currentUser.role));
             if (visibleItems.length === 0) return null;
 
             return (
               <SidebarGroup key={group.group}>
                 <SidebarGroupLabel className="group-data-[collapsible=icon]:justify-center">
-                  {group.icon}
+                  <group.icon />
                   <span>{group.group}</span>
                 </SidebarGroupLabel>
                 {visibleItems.map((item) => (
-                  <SidebarMenuItem key={item.view}>
+                  <SidebarMenuItem key={item.view} data-tour={item.tourId}>
                     <SidebarMenuButton
                       onClick={() => navigate(item.view)}
                       isActive={currentView === item.view}
                       tooltip={item.label}
                       data-view={item.view}
                     >
-                      {item.icon}
+                      <item.icon />
                       <span>{item.label}</span>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
@@ -191,7 +134,7 @@ export function MainSidebar({ pradanaTokenBalance }: MainSidebarProps) {
                </div>
             )}
             <ThemeSwitcher />
-          <SidebarMenuItem>
+          <SidebarMenuItem data-tour="sidebar-settings">
             <SidebarMenuButton tooltip="Pengaturan" onClick={() => navigate('settings')} isActive={currentView === 'settings'}>
               <Settings />
               <span>Pengaturan</span>

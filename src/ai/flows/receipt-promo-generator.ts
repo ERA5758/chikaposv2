@@ -49,6 +49,14 @@ Contoh output yang baik:
 
 Buat satu kalimat promo yang paling menarik dalam Bahasa Indonesia.`;
 
+const prompt = ai.definePrompt({
+  name: 'receiptPromoPrompt',
+  model: 'openai/gpt-4o',
+  input: { schema: ReceiptPromoInputSchema },
+  output: { schema: ReceiptPromoOutputSchema },
+  prompt: promptText,
+});
+
 export const receiptPromoFlow = ai.defineFlow(
   {
     name: 'receiptPromoFlow',
@@ -56,14 +64,7 @@ export const receiptPromoFlow = ai.defineFlow(
     outputSchema: ReceiptPromoOutputSchema,
   },
   async (input) => {
-    const { output } = await ai.generate({
-      model: 'openai/gpt-4o',
-      prompt: promptText,
-      input: input,
-      output: {
-        schema: ReceiptPromoOutputSchema,
-      },
-    });
+    const { output } = await prompt(input);
     
     if (!output) {
       throw new Error('AI did not return a valid promo text.');

@@ -20,6 +20,7 @@ import { QrCodeDialog } from '@/components/dashboard/QrCodeDialog';
 import { Input } from '@/components/ui/input';
 import Image from 'next/image';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
+import { uploadImageToR2, isR2NotConfigured } from '@/lib/upload-image';
 import { Textarea } from '@/components/ui/textarea';
 import { isValidQrisPayload, parseQrisInfo } from '@/lib/qris';
 import { decodeQrisImage } from '@/lib/qris-image';
@@ -179,9 +180,18 @@ export default function CatalogSettings() {
     }
     setIsSavingQris(true);
     try {
-        const imageRef = ref(storage, `qris_images/${activeStore.id}/${Date.now()}-${qrisImageFile.name}`);
-        await uploadBytes(imageRef, qrisImageFile);
-        const downloadURL = await getDownloadURL(imageRef);
+        // R2 lewat server (kompres WebP di perangkat); Firebase Storage
+        // hanya bila env R2_* di server belum lengkap.
+        let downloadURL: string;
+        try {
+            downloadURL = await uploadImageToR2(qrisImageFile, 'qris-images', activeStore.id);
+        } catch (e) {
+            if (!isR2NotConfigured(e)) throw e;
+            const safeName = qrisImageFile.name.replace(/[^A-Za-z0-9._-]/g, '_');
+            const imageRef = ref(storage, `qris_images/${activeStore.id}/${Date.now()}-${safeName}`);
+            await uploadBytes(imageRef, qrisImageFile);
+            downloadURL = await getDownloadURL(imageRef);
+        }
 
         const storeRef = doc(db, 'stores', activeStore.id);
         await updateDoc(storeRef, { qrisImageUrl: downloadURL });

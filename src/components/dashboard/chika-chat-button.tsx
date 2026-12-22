@@ -18,7 +18,7 @@ export function ChikaChatButton() {
 
   return (
     <>
-      <div className="fixed bottom-16 right-4 z-50 non-printable" data-tour="chika-chat-button">
+      <div className="fixed bottom-40 right-4 z-40 non-printable lg:bottom-16" data-tour="chika-chat-button">
         <Tooltip>
           <TooltipTrigger asChild>
             <Button

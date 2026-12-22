@@ -61,6 +61,14 @@ Total Anggaran Hadiah: Rp {{budget}}
 Buat satu set tantangan yang relevan untuk **{{businessDescription}}** dalam Bahasa Indonesia.`;
 
 
+const prompt = ai.definePrompt({
+  name: 'challengeGeneratorPrompt',
+  model: 'openai/gpt-4o',
+  input: { schema: ChallengeGeneratorInputSchema },
+  output: { schema: ChallengeGeneratorGptOutputSchema },
+  prompt: promptText,
+});
+
 export const challengeGeneratorFlow = ai.defineFlow(
   {
     name: 'challengeGeneratorFlow',
@@ -69,14 +77,7 @@ export const challengeGeneratorFlow = ai.defineFlow(
   },
   async (input) => {
     
-    const { output: gptOutput } = await ai.generate({
-      model: 'openai/gpt-4o',
-      prompt: promptText,
-      input: input,
-      output: {
-        schema: ChallengeGeneratorGptOutputSchema,
-      },
-    });
+    const { output: gptOutput } = await prompt(input);
 
     if (!gptOutput) {
       throw new Error('Failed to generate challenges from AI.');

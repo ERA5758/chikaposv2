@@ -13,7 +13,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Missing required registration data.' }, { status: 400 });
   }
 
-  let newUser = null;
+  let newUser: { uid: string } | null = null;
 
   try {
     const feeSettings = await getTransactionFeeSettings();
@@ -38,6 +38,7 @@ export async function POST(req: NextRequest) {
       firstTransactionDate: null,
       referralCode: referralCode || '',
       catalogSlug: catalogSlug,
+      storeType: 'retail',
     });
 
     const userRef = db.collection('users').doc(uid);

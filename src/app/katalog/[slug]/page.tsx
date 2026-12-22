@@ -7,7 +7,7 @@ import type { Store as StoreType, Product, ProductCategory, RedemptionOption, Cu
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from '@/components/ui/card';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import Image from 'next/image';
-import { Store, PackageX, MessageCircle, Sparkles, Send, Loader, Gift, ShoppingCart, PlusCircle, MinusCircle, XCircle, LogIn, UserCircle, LogOut, Crown, Coins, Receipt, Percent, HandCoins, MessageSquare, Car, Walking, ShoppingBag, QrCode, Info } from 'lucide-react';
+import { Store, PackageX, MessageCircle, Sparkles, Send, Loader, Gift, ShoppingCart, PlusCircle, MinusCircle, XCircle, LogIn, UserCircle, LogOut, Crown, Coins, Receipt, Percent, HandCoins, MessageSquare, Car, Footprints, ShoppingBag, QrCode, Info } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetFooter, SheetTrigger, SheetClose } from '@/components/ui/sheet';
@@ -59,7 +59,7 @@ function NoteDialog({ open, onOpenChange, note, onSave }: { open: boolean, onOpe
                 <Textarea 
                     value={currentNote}
                     onChange={(e) => setCurrentNote(e.target.value)}
-                    placeholder="Contoh: ekstra pedas, tanpa gula, dll."
+                    placeholder="Contoh: warna hitam ukuran L, bungkus kado, dll."
                     rows={4}
                 />
                 <DialogFooter>

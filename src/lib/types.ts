@@ -45,10 +45,16 @@ export type Store = {
   financialSettings?: FinancialSettings;
   pradanaTokenBalance: number;
   adminUids: string[];
+  // Diatur superadmin dari panel /superadmin; 'inactive' memblokir
+  // login seluruh pengguna toko. Kosong (data lama) = aktif.
+  status?: 'active' | 'inactive';
+  // Satu Firestore untuk Chika POS F&B + retail: penanda jenis toko.
+  // Registrasi retail mengisi 'retail', F&B mengisi 'fnb'.
+  // Kosong (toko lama) = belum terklasifikasi, jangan ditebak.
+  storeType?: 'fnb' | 'retail';
   createdAt: string;
   firstTransactionDate?: string | null;
   transactionCounter?: number;
-  virtualTableCounter?: number;
   referralCode?: string;
   catalogSlug?: string;
   catalogSubscriptionExpiry?: string;
@@ -66,7 +72,7 @@ export type Store = {
   pendingOrderExpiryDays?: number;
 };
 
-export type UserRole = 'admin' | 'cashier' | 'superadmin' | 'kitchen';
+export type UserRole = 'admin' | 'cashier' | 'superadmin';
 
 export type User = {
   id: string;
@@ -94,7 +100,7 @@ export type Product = {
   attributes: {
     brand: string;
     barcode?: string;
-    [key: string]: string | number | boolean | null;
+    [key: string]: string | number | boolean | null | undefined;
   };
 };
 
@@ -250,26 +256,6 @@ export type ChallengePeriod = {
   challenges: Challenge[];
   isActive: boolean;
   createdAt: string;
-};
-
-export type TableStatus = 'Tersedia' | 'Terisi' | 'Dipesan' | 'Menunggu Dibersihkan';
-
-export type TableOrderCustomer = Pick<Customer, 'id' | 'name' | 'phone' | 'avatarUrl'>;
-
-export type TableOrder = {
-  items: CartItem[];
-  totalAmount: number;
-  orderTime: string; // ISO 8601
-  customer?: TableOrderCustomer;
-};
-
-export type Table = {
-  id: string;
-  name: string;
-  status: TableStatus;
-  capacity: number;
-  isVirtual?: boolean;
-  currentOrder?: TableOrder | null;
 };
 
 export type TopUpRequest = {

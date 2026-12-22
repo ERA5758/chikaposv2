@@ -39,6 +39,14 @@ Berikan contoh yang relevan dengan F&B, misalnya "Tukarkan poin Anda dengan hida
 
 Rekomendasi: `;
 
+const prompt = ai.definePrompt({
+  name: 'loyaltyPointRecommendationPrompt',
+  model: 'openai/gpt-4o',
+  input: { schema: LoyaltyPointRecommendationInputSchema },
+  output: { schema: LoyaltyPointRecommendationOutputSchema },
+  prompt: PROMPT_TEMPLATE,
+});
+
 export const loyaltyPointRecommendationFlow = ai.defineFlow(
   {
     name: 'loyaltyPointRecommendationFlow',
@@ -46,14 +54,7 @@ export const loyaltyPointRecommendationFlow = ai.defineFlow(
     outputSchema: LoyaltyPointRecommendationOutputSchema,
   },
   async (input) => {
-    const { output } = await ai.generate({
-      model: 'openai/gpt-4o',
-      prompt: PROMPT_TEMPLATE,
-      input: input,
-      output: {
-        schema: LoyaltyPointRecommendationOutputSchema,
-      },
-    });
+    const { output } = await prompt(input);
     
     if (!output) {
       throw new Error('AI did not return a valid recommendation.');

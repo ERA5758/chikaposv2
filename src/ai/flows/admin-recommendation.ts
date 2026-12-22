@@ -66,6 +66,14 @@ Berdasarkan data ini:
 
 Pastikan rekomendasi Anda berbeda untuk mingguan dan bulanan. Gunakan nada yang profesional namun memotivasi.`;
 
+const prompt = ai.definePrompt({
+  name: 'adminRecommendationPrompt',
+  model: 'openai/gpt-4o',
+  input: { schema: AdminRecommendationInputSchema },
+  output: { schema: AdminRecommendationOutputSchema },
+  prompt: promptText,
+});
+
 export const adminRecommendationFlow = ai.defineFlow(
   {
     name: 'adminRecommendationFlow',
@@ -73,14 +81,7 @@ export const adminRecommendationFlow = ai.defineFlow(
     outputSchema: AdminRecommendationOutputSchema,
   },
   async (input) => {
-    const { output } = await ai.generate({
-      model: 'openai/gpt-4o',
-      prompt: promptText,
-      input: input,
-      output: {
-        schema: AdminRecommendationOutputSchema,
-      },
-    });
+    const { output } = await prompt(input);
 
     if (!output) {
       throw new Error('AI did not return a valid recommendation.');

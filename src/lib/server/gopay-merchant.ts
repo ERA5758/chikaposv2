@@ -262,7 +262,7 @@ class GopayClient {
 
   async fetchMutations(merchantId: string, sinceMs: number): Promise<GopayMerchantMutation[]> {
     if (!this.session?.accessToken) {
-      throw new Error('Sesi GoPay Merchant belum login. Login OTP dari halaman /superadmin-qris.');
+      throw new Error('Sesi GoPay Merchant belum login. Login OTP dari panel /superadmin (tab Pengaturan).');
     }
     const params = new URLSearchParams({
       from: '0',
@@ -280,7 +280,7 @@ class GopayClient {
     }
     if (!res.ok || !res.data) {
       throw new Error(
-        `Mutasi GoPay Merchant tidak terbaca (HTTP ${res.status}). Sesi mungkin kedaluwarsa; login OTP lagi dari halaman /superadmin-qris.`,
+        `Mutasi GoPay Merchant tidak terbaca (HTTP ${res.status}). Sesi mungkin kedaluwarsa; login OTP lagi dari panel /superadmin (tab Pengaturan).`,
       );
     }
     const rows = Array.isArray(res.data.transactions) ? res.data.transactions : [];
@@ -309,7 +309,7 @@ export async function fetchGopayMutationsThrottled(
 ): Promise<GopayMerchantMutation[] | null> {
   const merchantId = await getGopayMerchantId(db);
   if (!merchantId) {
-    throw new Error('Merchant ID GoPay belum diatur di halaman /superadmin-qris (Pengaturan QRIS platform).');
+    throw new Error('Merchant ID GoPay belum diatur di panel /superadmin (tab Pengaturan, QRIS platform).');
   }
 
   const pollRef = db.collection('platformSecrets').doc(POLL_DOC);
