@@ -78,6 +78,21 @@ bayar kecil sungguhan terdeteksi. Cron verifikasi:
 `GET /api/cron/verify-topups` dengan header
 `Authorization: Bearer <CRON_SECRET>`.
 
+### Payment hub pusat MiraPay (opsional, di belakang env flag)
+
+Keputusan 22 Des 2026: pembayaran semua aplikasi dipusatkan ke
+MiraPay (satu sesi GoPay, satu poller, nominal unik global, webhook
+`payment.paid`). Retail terhubung pertama. Bila env
+`PAYMENT_HUB_URL` + `PAYMENT_HUB_API_KEY` +
+`PAYMENT_HUB_WEBHOOK_SECRET` terisi, invoice top-up QRIS dibuat hub
+(kode unik hub 3000–3999 selama migrasi), pelunasan datang lewat
+webhook `POST /api/payment-hub/webhook` (HMAC, idempotent) +
+polling status hub dari dialog/cron, dan pengajuan hub dikecualikan
+dari poller legacy di atas. Bila env kosong, jalur legacy berjalan
+persis seperti sebelumnya. QRIS kasir/katalog tenant tidak lewat
+hub. Aktivasi menunggu hub ter-deploy + login OTP SMS di panel hub
++ uji bayar kecil sungguhan.
+
 ## Pengembangan
 
 ```bash

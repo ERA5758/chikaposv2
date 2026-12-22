@@ -27,6 +27,10 @@ export async function autoVerifyQrisTopUps(
   const snap = await query.get();
   const pending = snap.docs
     .map((doc) => ({ id: doc.id, ...(doc.data() as any) }))
+    // Pengajuan payment hub MiraPay diverifikasi hub (webhook +
+    // polling status hub), bukan poller legacy ini, supaya satu
+    // pembayaran tidak diproses dua poller.
+    .filter((r) => !r.hubInvoiceId)
     .filter((r) => Date.parse(r.requestedAt) >= sinceMs);
 
   if (pending.length === 0) {

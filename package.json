@@ -13,6 +13,7 @@
     "test:pending-order": "node scripts/test-pending-order.mjs",
     "test:qris": "node scripts/test-qris.mjs",
     "test:topup-qris": "node scripts/test-topup-qris.mjs",
+    "test:payment-hub": "node --experimental-strip-types scripts/test-payment-hub.mjs",
     "test:r2-upload": "node --experimental-strip-types scripts/test-r2-upload.mjs",
     "test:pricing": "node scripts/test-pricing.mjs",
     "test:stock": "node --experimental-strip-types scripts/test-stock.mjs",

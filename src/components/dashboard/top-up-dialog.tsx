@@ -47,7 +47,9 @@ export function TopUpDialog({ setDialogOpen }: TopUpDialogProps) {
   const [bankSettings, setBankSettings] = React.useState<BankAccountSettings | null>(null);
   const [qrisSettings, setQrisSettings] = React.useState<PlatformQrisSettings | null>(null);
   const [paymentMethod, setPaymentMethod] = React.useState<'bank-transfer' | 'qris'>('bank-transfer');
-  const [qrisRequest, setQrisRequest] = React.useState<{ id: string; totalAmount: number; uniqueCode: number } | null>(null);
+  // qrisPayload/merchantName terisi bila invoice dibuat payment hub
+  // MiraPay; kosong berarti jalur legacy (payload platform lokal).
+  const [qrisRequest, setQrisRequest] = React.useState<{ id: string; totalAmount: number; uniqueCode: number; qrisPayload?: string | null; merchantName?: string } | null>(null);
   const [qrisStatus, setQrisStatus] = React.useState<'waiting' | 'completed' | 'rejected'>('waiting');
   const [isCreatingQris, setIsCreatingQris] = React.useState(false);
 
@@ -64,7 +66,7 @@ export function TopUpDialog({ setDialogOpen }: TopUpDialogProps) {
     getPlatformQrisSettings().then((settings) => {
       setQrisSettings(settings);
       // QRIS dinamis jadi pilihan utama bila platform sudah mengaturnya.
-      if (settings?.payload) setPaymentMethod('qris');
+      if (settings?.payload || settings?.paymentHub) setPaymentMethod('qris');
     });
   }, []);
 
@@ -182,7 +184,7 @@ export function TopUpDialog({ setDialogOpen }: TopUpDialogProps) {
         const result = await response.json().catch(() => ({}));
         if (response.ok && result.requestId) {
           setUniqueCode(result.uniqueCode);
-          setQrisRequest({ id: result.requestId, totalAmount: result.totalAmount, uniqueCode: result.uniqueCode });
+          setQrisRequest({ id: result.requestId, totalAmount: result.totalAmount, uniqueCode: result.uniqueCode, qrisPayload: result.qrisPayload || null, merchantName: result.merchantName || '' });
           setQrisStatus('waiting');
           return;
         }
@@ -264,7 +266,7 @@ export function TopUpDialog({ setDialogOpen }: TopUpDialogProps) {
           </CardHeader>
           <CardContent>
             <form onSubmit={handleSubmit} className="space-y-4">
-               {!qrisSettings?.payload && (
+               {!qrisSettings?.payload && !qrisSettings?.paymentHub && (
                  <div className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
                    <p className="font-semibold">QRIS dinamis belum aktif</p>
                    <p className="text-muted-foreground">
@@ -278,7 +280,7 @@ export function TopUpDialog({ setDialogOpen }: TopUpDialogProps) {
                    </p>
                  </div>
                )}
-               {qrisSettings?.payload && (
+               {(qrisSettings?.payload || qrisSettings?.paymentHub) && (
                  <div className="grid grid-cols-2 gap-2">
                    <Button type="button" variant={paymentMethod === 'qris' ? 'default' : 'outline'}
                      onClick={() => setPaymentMethod('qris')}>
@@ -290,7 +292,7 @@ export function TopUpDialog({ setDialogOpen }: TopUpDialogProps) {
                    </Button>
                  </div>
                )}
-               {paymentMethod === 'qris' && qrisSettings?.payload ? (
+               {paymentMethod === 'qris' && (qrisSettings?.payload || qrisSettings?.paymentHub) ? (
                  qrisRequest ? (
                  <div className="rounded-lg border p-4">
                    {qrisStatus === 'completed' ? (
@@ -304,9 +306,9 @@ export function TopUpDialog({ setDialogOpen }: TopUpDialogProps) {
                    ) : (
                      <>
                        <QrisPaymentCode
-                         qrisPayload={qrisSettings.payload}
+                         qrisPayload={qrisRequest.qrisPayload || qrisSettings?.payload}
                          amount={qrisRequest.totalAmount}
-                         storeName={qrisSettings.merchantName || 'Chika POS'}
+                         storeName={qrisRequest.merchantName || qrisSettings?.merchantName || 'Chika POS'}
                          reference={`TOPUP-${qrisRequest.uniqueCode}`}
                          size={220}
                        />

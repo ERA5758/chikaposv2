@@ -10,6 +10,8 @@ import { auth } from './firebase';
 export type PlatformQrisSettings = {
   payload: string;
   merchantName: string;
+  /** True bila invoice QRIS top-up dibuat payment hub MiraPay. */
+  paymentHub: boolean;
 };
 
 export async function getPlatformQrisSettings(): Promise<PlatformQrisSettings | null> {
@@ -21,8 +23,12 @@ export async function getPlatformQrisSettings(): Promise<PlatformQrisSettings | 
     });
     if (!res.ok) return null;
     const data = await res.json().catch(() => null);
-    if (!data?.payload) return null;
-    return { payload: data.payload, merchantName: data.merchantName || '' };
+    if (!data?.payload && !data?.paymentHub) return null;
+    return {
+      payload: data.payload || '',
+      merchantName: data.merchantName || '',
+      paymentHub: Boolean(data.paymentHub),
+    };
   } catch (error) {
     console.error('Gagal memuat pengaturan QRIS platform:', error);
     return null;

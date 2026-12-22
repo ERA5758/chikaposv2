@@ -5,6 +5,7 @@ import { getTransactionFeeSettings } from '@/lib/server/app-settings';
 import { isRetailTopUpAmount, pickRetailUniqueCode } from '@/lib/topup-unique';
 import { formatWhatsappNumber } from '@/lib/utils';
 import { retailProofStoreId } from '@/lib/server/r2';
+import { createHubInvoice, paymentHubConfig } from '@/lib/server/payment-hub';
 
 // Pengajuan top-up token. Server yang menentukan kode unik retail
 // (7000..7999, lihat lib/topup-unique.ts — rentang terpisah dari
@@ -15,8 +16,13 @@ import { retailProofStoreId } from '@/lib/server/r2';
 //
 // QRIS: pengajuan dibuat sebelum bayar, QR nominal unik ditampilkan
 // dialog, verifikasi otomatis dari mutasi GoPay (/api/top-up/check
-// + cron). Transfer bank: wajib bukti, verifikasi manual
-// superadmin. Keduanya tetap bisa di-approve/reject manual.
+// + cron). Bila env payment hub MiraPay terisi
+// (PAYMENT_HUB_URL + PAYMENT_HUB_API_KEY), invoice QRIS top-up
+// dibuat hub dengan nominal unik global dan pelunasan datang lewat
+// webhook /api/payment-hub/webhook + polling status hub; bila env
+// kosong jalur lama di bawah berjalan persis seperti sebelumnya.
+// Transfer bank: wajib bukti, verifikasi manual superadmin.
+// Keduanya tetap bisa di-approve/reject manual.
 export async function POST(req: NextRequest) {
   const { auth, db } = getFirebaseAdmin();
   const authorization = req.headers.get('Authorization');
@@ -68,6 +74,74 @@ export async function POST(req: NextRequest) {
 
     const tokensToAdd = amount / feeSettings.tokenValueRp;
     const requestedAt = new Date().toISOString();
+
+    // Jalur payment hub MiraPay (bila env terisi). Invoice hub dibuat
+    // lebih dulu dengan external_id = ID pengajuan, baru pengajuan
+    // disimpan dengan nominal unik global dari hub — jadi tidak ada
+    // pengajuan pending bernominal sementara yang bisa salah
+    // dicocokkan poller legacy. Hub gagal = galat jelas ke pengguna,
+    // bukan diam-diam jatuh ke jalur lama.
+    const hubConfig = method === 'qris' ? paymentHubConfig() : null;
+    if (hubConfig) {
+      const requestRef = db.collection('topUpRequests').doc();
+      let hubInvoice;
+      try {
+        hubInvoice = await createHubInvoice(hubConfig, {
+          externalId: requestRef.id,
+          amount,
+          description: `Top-up token Chika POS Retail — ${store.name || storeId}`,
+        });
+      } catch (hubError) {
+        return NextResponse.json(
+          { error: `Payment hub tidak bisa membuat invoice QRIS: ${(hubError as Error).message}` },
+          { status: 502 },
+        );
+      }
+      const hubRequestData = {
+        storeId,
+        storeName: store.name || '',
+        userId: uid,
+        userName: name || user?.name || 'User',
+        amount,
+        tokensToAdd,
+        uniqueCode: hubInvoice.unique_code,
+        totalAmount: hubInvoice.amount_payable,
+        proofUrl: null,
+        paymentMethod: method,
+        status: 'pending' as const,
+        requestedAt,
+        hubInvoiceId: hubInvoice.invoice_id,
+        hubMerchantName: hubInvoice.merchant_name,
+      };
+      await db.runTransaction(async (tx) => {
+        tx.set(requestRef, hubRequestData);
+        tx.set(storeDoc.ref.collection('topUpRequests').doc(requestRef.id), hubRequestData);
+      });
+
+      (async () => {
+        try {
+          await internalSendWhatsapp(
+            `*Permintaan Top-up Baru*\n\nToko: *${hubRequestData.storeName}*\nPengaju: *${hubRequestData.userName}*\nJumlah: *Rp ${hubInvoice.amount_payable.toLocaleString('id-ID')}* (+${tokensToAdd.toLocaleString('id-ID')} Token)\nMetode: *QRIS (payment hub MiraPay)*\nStatus: *Pending*\n\nVerifikasi otomatis dari mutasi GoPay lewat payment hub.`,
+            undefined,
+            true,
+          );
+        } catch (whatsappError) {
+          console.error('Error sending top-up notifications:', whatsappError);
+        }
+      })();
+
+      return NextResponse.json({
+        success: true,
+        id: requestRef.id,
+        requestId: requestRef.id,
+        uniqueCode: hubInvoice.unique_code,
+        totalAmount: hubInvoice.amount_payable,
+        tokensToAdd,
+        hubInvoiceId: hubInvoice.invoice_id,
+        qrisPayload: hubInvoice.qris_payload,
+        merchantName: hubInvoice.merchant_name,
+      });
+    }
 
     const locksSnap = await db.collection('topUpAmountLocks').get();
     const usedTotals = new Set(
