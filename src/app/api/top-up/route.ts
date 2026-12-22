@@ -121,7 +121,7 @@ export async function POST(req: NextRequest) {
       (async () => {
         try {
           await internalSendWhatsapp(
-            `*Permintaan Top-up Baru*\n\nToko: *${hubRequestData.storeName}*\nPengaju: *${hubRequestData.userName}*\nJumlah: *Rp ${hubInvoice.amount_payable.toLocaleString('id-ID')}* (+${tokensToAdd.toLocaleString('id-ID')} Token)\nMetode: *QRIS (payment hub MiraPay)*\nStatus: *Pending*\n\nVerifikasi otomatis dari mutasi GoPay lewat payment hub.`,
+            `*Permintaan Top-up Baru*\n\nToko: *${hubRequestData.storeName}*\nPengaju: *${hubRequestData.userName}*\nJumlah: *Rp ${hubInvoice.amount_payable.toLocaleString('id-ID')}* (top-up Rp ${amount.toLocaleString('id-ID')} ditambah kode unik Rp ${hubInvoice.unique_code.toLocaleString('id-ID')}, +${tokensToAdd.toLocaleString('id-ID')} Token)\nMetode: *QRIS (payment hub MiraPay)*\nStatus: *Pending*\n\nVerifikasi otomatis dari mutasi GoPay lewat payment hub.`,
             undefined,
             true,
           );

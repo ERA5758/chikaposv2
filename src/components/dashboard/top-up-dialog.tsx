@@ -173,8 +173,9 @@ export function TopUpDialog({ setDialogOpen }: TopUpDialogProps) {
     try {
       const idToken = await auth.currentUser?.getIdToken();
       if (!idToken) throw new Error('Sesi berakhir, silakan login lagi.');
-      // Server memilih kode unik retail 7000..7999 dan mengunci
-      // nominalnya; bentrok nominal dijawab 409 untuk dicoba lagi.
+      // Server memilih kode unik dan mengunci nominalnya: jalur hub
+      // MiraPay menambahkan kode 1..999, jalur legacy 7000..7999.
+      // Bentrok nominal dijawab 409 untuk dicoba lagi.
       for (let attempt = 0; attempt < 5; attempt++) {
         const response = await fetch('/api/top-up', {
           method: 'POST',
@@ -388,7 +389,13 @@ export function TopUpDialog({ setDialogOpen }: TopUpDialogProps) {
                     <div className="flex justify-between items-center">
                         <CardDescription>Total {paymentMethod === 'qris' ? 'Bayar' : 'Transfer'} (termasuk kode unik)</CardDescription>
                          <CardTitle className="text-2xl font-mono text-primary">
-                            Rp {(qrisRequest ? qrisRequest.totalAmount : amount + uniqueCode).toLocaleString('id-ID')}{!qrisRequest && <span className="text-sm font-normal"> + kode unik 7xxx dari server</span>}
+                            {qrisRequest ? (
+                              <>Rp {qrisRequest.totalAmount.toLocaleString('id-ID')}</>
+                            ) : paymentMethod === 'qris' && qrisSettings?.paymentHub ? (
+                              <>Rp {amount.toLocaleString('id-ID')}<span className="text-sm font-normal"> + kode unik 1–999 dari server</span></>
+                            ) : (
+                              <>Rp {(amount + uniqueCode).toLocaleString('id-ID')}<span className="text-sm font-normal"> + kode unik 7xxx dari server</span></>
+                            )}
                         </CardTitle>
                     </div>
                 </CardContent>

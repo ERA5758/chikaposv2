@@ -85,7 +85,10 @@ MiraPay (satu sesi GoPay, satu poller, nominal unik global, webhook
 `payment.paid`). Retail terhubung pertama. Bila env
 `PAYMENT_HUB_URL` + `PAYMENT_HUB_API_KEY` +
 `PAYMENT_HUB_WEBHOOK_SECRET` terisi, invoice top-up QRIS dibuat hub
-(kode unik hub 3000–3999 selama migrasi), pelunasan datang lewat
+(kode unik hub 1–999 **ditambahkan** ke nominal top-up, maksimal
++Rp999 ditanggung pembeli; rentang ini tumpang tindih legacy
+MiraTrade 1–999 / F&B 100–999 selama migrasi, jadi migrasi
+keduanya ke hub perlu dipercepat), pelunasan datang lewat
 webhook `POST /api/payment-hub/webhook` (HMAC, idempotent) +
 polling status hub dari dialog/cron, dan pengajuan hub dikecualikan
 dari poller legacy di atas. Bila env kosong, jalur legacy berjalan
