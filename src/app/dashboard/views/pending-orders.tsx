@@ -49,6 +49,7 @@ import {
   remainingAmountOf,
 } from '@/lib/pending-order';
 import { expirePendingOrdersLazy, pendingOrderAction } from '@/lib/pending-order-client';
+import { cartLineKey, priceSourceLabel } from '@/lib/pricing';
 import { QrisPaymentCode } from '@/components/qris-payment-code';
 
 const statusBadgeClass: Record<string, string> = {
@@ -268,10 +269,13 @@ function OrderDetailsDialog({
           )}
           <div className="space-y-2">
             {order.items.map((item) => (
-              <div key={item.productId} className="flex items-start justify-between text-sm">
+              <div key={cartLineKey(item.productId, item.variantId ?? null)} className="flex items-start justify-between text-sm">
                 <div>
                   <p>
                     {item.quantity}x {item.productName}
+                    {priceSourceLabel(item.priceSource) && (
+                      <Badge variant="secondary" className="ml-2">{priceSourceLabel(item.priceSource)}</Badge>
+                    )}
                   </p>
                   {item.notes && <p className="pl-2 text-xs italic text-muted-foreground">↳ {item.notes}</p>}
                 </div>

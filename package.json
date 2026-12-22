@@ -13,7 +13,8 @@
     "test:pending-order": "node scripts/test-pending-order.mjs",
     "test:qris": "node scripts/test-qris.mjs",
     "test:topup-qris": "node scripts/test-topup-qris.mjs",
-    "test:r2-upload": "node --experimental-strip-types scripts/test-r2-upload.mjs"
+    "test:r2-upload": "node --experimental-strip-types scripts/test-r2-upload.mjs",
+    "test:pricing": "node scripts/test-pricing.mjs"
   },
   "dependencies": {
     "@genkit-ai/core": "^1.21.0",

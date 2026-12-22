@@ -1,21 +1,33 @@
 // Validasi pesanan katalog publik di server.
 //
-// Klien katalog hanya boleh mengirim productId + quantity (+ catatan).
-// Nama produk, harga, stok, pajak, biaya layanan, dan total selalu
-// dihitung ulang dari data toko/produk di database — angka kiriman
-// klien tidak pernah dipercaya.
+// Klien katalog hanya boleh mengirim productId + variantId + quantity
+// (+ catatan). Nama produk/varian, harga (normal/grosir/member),
+// stok, pajak, biaya layanan, dan total selalu dihitung ulang dari
+// data toko/produk di database — angka kiriman klien tidak pernah
+// dipercaya. Harga member hanya bila pemanggil membuktikan pelanggan
+// terdaftar (memberTier hasil cek dokumen pelanggan di server, bukan
+// klaim klien).
 
-export type CatalogProductData = {
-  name?: unknown;
-  price?: unknown;
-  stock?: unknown;
-  reservedStock?: unknown;
-};
+import {
+  cartLineKey,
+  resolveUnitPrice,
+  sellableUnit,
+  type MemberTier,
+  type PriceSource,
+  type SellableProductLike,
+} from '../pricing.ts';
+
+export type CatalogProductData = SellableProductLike;
 
 export type ValidatedOrderItem = {
   productId: string;
   productName: string;
+  variantId?: string;
+  variantName?: string;
+  sku?: string;
   price: number;
+  normalPrice: number;
+  priceSource: PriceSource;
   quantity: number;
   notes: string;
 };
@@ -46,12 +58,14 @@ function isFiniteNumber(value: unknown): value is number {
 /**
  * Memvalidasi cart terhadap produk asli toko dan menghitung total
  * dari financialSettings toko. Melempar CatalogOrderError bila ada
- * item yang tidak ada, kuantitas tidak sah, atau stok kurang.
+ * item yang tidak ada, varian tidak sah, kuantitas tidak sah, atau
+ * stok unit jual (varian/produk) kurang.
  */
 export function validateCatalogOrder(
   cart: unknown,
   productsById: Map<string, CatalogProductData>,
   financialSettings?: { taxPercentage?: unknown; serviceFeePercentage?: unknown } | null,
+  options?: { memberTier?: MemberTier | null },
 ): ValidatedOrder {
   if (!Array.isArray(cart) || cart.length === 0) {
     throw new CatalogOrderError('Keranjang kosong.');
@@ -60,55 +74,84 @@ export function validateCatalogOrder(
     throw new CatalogOrderError('Terlalu banyak item dalam satu pesanan.');
   }
 
-  // Gabungkan baris dengan productId sama agar cek stok tidak bisa
-  // diakali dengan memecah kuantitas ke banyak baris.
-  const merged = new Map<string, { quantity: number; notes: string }>();
+  // Gabungkan baris unit jual yang sama (produk+varian) agar cek stok
+  // dan syarat qty grosir tidak bisa diakali dengan memecah baris.
+  const merged = new Map<
+    string,
+    { productId: string; variantId: string | null; quantity: number; notes: string }
+  >();
   for (const rawItem of cart) {
-    const item = rawItem as { productId?: unknown; quantity?: unknown; notes?: unknown };
+    const item = rawItem as {
+      productId?: unknown;
+      variantId?: unknown;
+      quantity?: unknown;
+      notes?: unknown;
+    };
     const productId = typeof item?.productId === 'string' ? item.productId.trim() : '';
     if (!productId) {
       throw new CatalogOrderError('Ada item tanpa productId yang sah.');
     }
+    const variantId =
+      typeof item.variantId === 'string' && item.variantId.trim() ? item.variantId.trim() : null;
     const quantity = item.quantity;
     if (!isFiniteNumber(quantity) || !Number.isInteger(quantity) || quantity < 1 || quantity > MAX_QUANTITY_PER_ITEM) {
       throw new CatalogOrderError('Kuantitas item tidak sah.');
     }
     const notes = typeof item.notes === 'string' ? item.notes.slice(0, 500) : '';
-    const existing = merged.get(productId);
+    const key = cartLineKey(productId, variantId);
+    const existing = merged.get(key);
     if (existing) {
       existing.quantity += quantity;
       if (!existing.notes && notes) existing.notes = notes;
     } else {
-      merged.set(productId, { quantity, notes });
+      merged.set(key, { productId, variantId, quantity, notes });
     }
   }
 
   const items: ValidatedOrderItem[] = [];
   let subtotal = 0;
-  for (const [productId, { quantity, notes }] of merged) {
+  for (const { productId, variantId, quantity, notes } of merged.values()) {
     const product = productsById.get(productId);
     if (!product) {
       throw new CatalogOrderError('Ada produk yang tidak ditemukan di toko ini.');
     }
-    const name = typeof product.name === 'string' && product.name.trim() ? product.name : 'Produk';
-    const price = product.price;
-    if (!isFiniteNumber(price) || price < 0) {
-      throw new CatalogOrderError(`Harga produk "${name}" tidak sah. Hubungi toko.`);
-    }
-    // Stok tersedia = stok fisik - yang direservasi pending aktif.
-    const stock = product.stock;
-    const reserved =
-      isFiniteNumber(product.reservedStock) && product.reservedStock > 0
-        ? Math.floor(product.reservedStock)
-        : 0;
-    const available = isFiniteNumber(stock) ? Math.max(0, Math.floor(stock) - reserved) : 0;
-    if (!isFiniteNumber(stock) || available < quantity) {
+    const unit = sellableUnit(product, variantId);
+    if (!unit) {
+      const name = typeof product.name === 'string' && product.name.trim() ? product.name : 'Produk';
       throw new CatalogOrderError(
-        `Stok "${name}" tidak mencukupi (tersisa ${available}).`,
+        variantId
+          ? `Varian produk "${name}" tidak ditemukan. Muat ulang katalog.`
+          : `Produk "${name}" punya varian; pilih variannya dulu.`,
       );
     }
-    items.push({ productId, productName: name, price, quantity, notes });
-    subtotal += price * quantity;
+    if (!isFiniteNumber(unit.price) || unit.price < 0) {
+      throw new CatalogOrderError(`Harga produk "${unit.displayName}" tidak sah. Hubungi toko.`);
+    }
+    // Stok tersedia unit jual = stok fisik - reservasi pending aktif.
+    if (unit.available < quantity) {
+      throw new CatalogOrderError(
+        `Stok "${unit.displayName}" tidak mencukupi (tersisa ${unit.available}).`,
+      );
+    }
+    const resolved = resolveUnitPrice({
+      normalPrice: unit.price,
+      wholesaleTiers: unit.wholesaleTiers,
+      memberPrices: unit.memberPrices,
+      quantity,
+      memberTier: options?.memberTier ?? null,
+    });
+    items.push({
+      productId,
+      productName: unit.displayName,
+      ...(unit.variantId ? { variantId: unit.variantId, variantName: unit.variantName ?? '' } : {}),
+      ...(unit.sku ? { sku: unit.sku } : {}),
+      price: resolved.price,
+      normalPrice: resolved.normalPrice,
+      priceSource: resolved.source,
+      quantity,
+      notes,
+    });
+    subtotal += resolved.price * quantity;
   }
 
   const taxRate = isFiniteNumber(financialSettings?.taxPercentage) ? financialSettings.taxPercentage : 0;

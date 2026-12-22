@@ -7,7 +7,6 @@
 
 import { createHash, randomBytes } from 'node:crypto';
 import type { Firestore } from 'firebase-admin/firestore';
-import { FieldValue } from 'firebase-admin/firestore';
 import { getFirebaseAdmin } from '@/lib/server/firebase-admin';
 import {
   CatalogOrderError,
@@ -30,6 +29,7 @@ import {
   type PendingOrderStatus,
 } from '@/lib/pending-order';
 import type { PendingOrder } from '@/lib/types';
+import { applyStockDeltas, type MemberTier, type StockDelta } from '@/lib/pricing';
 
 export class PendingOrderApiError extends Error {
   status: number;
@@ -115,7 +115,17 @@ type CreatePendingInput = {
   requireCatalogSubscription?: boolean;
   /** Tenggat khusus (hari) dari kasir; kosong = pengaturan toko. */
   expiryDaysOverride?: number;
+  /** Id pelanggan terdaftar (hold kasir); tier member diverifikasi
+   * dari dokumen pelanggan + kecocokan nomor HP, bukan klaim klien. */
+  customerId?: string;
 };
+
+function normalizePhone(phone: string): string {
+  const digits = phone.replace(/\D/g, '');
+  if (digits.startsWith('0')) return `62${digits.slice(1)}`;
+  if (digits.startsWith('8')) return `62${digits}`;
+  return digits;
+}
 
 /**
  * Buat pending order + reservasi stok dalam satu transaksi.
@@ -166,9 +176,42 @@ export async function createPendingOrderWithReservation(db: Firestore, input: Cr
       if (snap.exists) productsById.set(productIds[i], snap.data() as CatalogProductData);
     });
 
+    // Harga member hanya untuk pelanggan terdaftar yang terbukti:
+    // dokumen pelanggan toko ini ada dan nomor HP-nya cocok dengan
+    // pesanan. Tier/poin diambil dari database, bukan kiriman klien.
+    let memberTier: MemberTier | null = null;
+    let customerSnapshot = input.customer;
+    const registeredId = input.customerId || input.customer.id;
+    if (registeredId) {
+      const customerSnap = await tx.get(
+        db.collection('stores').doc(input.storeId).collection('customers').doc(registeredId),
+      );
+      if (customerSnap.exists) {
+        const registered = customerSnap.data() ?? {};
+        const registeredPhone =
+          typeof registered.phone === 'string' ? normalizePhone(registered.phone) : '';
+        if (registeredPhone && registeredPhone === normalizePhone(input.customer.phone)) {
+          const verifiedTier: MemberTier =
+            registered.memberTier === 'Silver' || registered.memberTier === 'Gold'
+              ? registered.memberTier
+              : 'Bronze';
+          memberTier = verifiedTier;
+          customerSnapshot = {
+            ...input.customer,
+            id: registeredId,
+            memberTier: verifiedTier,
+            loyaltyPoints:
+              typeof registered.loyaltyPoints === 'number' ? registered.loyaltyPoints : 0,
+          };
+        }
+      }
+    }
+
     let validated;
     try {
-      validated = validateCatalogOrder(input.cart, productsById, storeData.financialSettings);
+      validated = validateCatalogOrder(input.cart, productsById, storeData.financialSettings, {
+        memberTier,
+      });
     } catch (error) {
       if (error instanceof CatalogOrderError) {
         throw new PendingOrderApiError(error.message, error.status);
@@ -176,14 +219,17 @@ export async function createPendingOrderWithReservation(db: Firestore, input: Cr
       throw error;
     }
 
-    // Reservasi: reservedStock naik; stok fisik belum berkurang.
+    // Reservasi per unit jual: reservedStock varian/produk naik;
+    // stok fisik belum berkurang. Agregat produk disinkronkan.
+    const reserveByProduct = new Map<string, StockDelta[]>();
     for (const item of validated.items) {
-      const ref = db
-        .collection('stores')
-        .doc(input.storeId)
-        .collection('products')
-        .doc(item.productId);
-      tx.update(ref, { reservedStock: FieldValue.increment(item.quantity) });
+      const deltas = reserveByProduct.get(item.productId) ?? [];
+      deltas.push({ variantId: item.variantId ?? null, reservedDelta: item.quantity });
+      reserveByProduct.set(item.productId, deltas);
+    }
+    for (const [productId, deltas] of reserveByProduct) {
+      const ref = db.collection('stores').doc(input.storeId).collection('products').doc(productId);
+      tx.update(ref, applyStockDeltas(productsById.get(productId) ?? {}, deltas));
     }
 
     const expiryDays =
@@ -194,7 +240,7 @@ export async function createPendingOrderWithReservation(db: Firestore, input: Cr
 
     const doc: Omit<PendingOrder, 'id'> = {
       storeId: input.storeId,
-      customer: input.customer,
+      customer: customerSnapshot,
       items: validated.items,
       subtotal: validated.subtotal,
       taxAmount: validated.taxAmount,
@@ -238,25 +284,33 @@ export async function createPendingOrderWithReservation(db: Firestore, input: Cr
   };
 }
 
-/** Lepas reservasi stok pending (di dalam transaksi pemanggil). */
+/**
+ * Lepas reservasi stok pending per unit jual (di dalam transaksi
+ * pemanggil). Semua dokumen produk dibaca dulu sebelum menulis,
+ * sesuai aturan transaksi Firestore.
+ */
 async function releaseReservationInTx(
   tx: FirebaseFirestore.Transaction,
   db: Firestore,
   order: PendingOrder,
 ) {
   if (!order.stockReserved) return;
+  const deltasByProduct = new Map<string, StockDelta[]>();
   for (const item of order.items ?? []) {
-    const ref = db
-      .collection('stores')
-      .doc(order.storeId)
-      .collection('products')
-      .doc(item.productId);
-    const snap = await tx.get(ref);
-    if (!snap.exists) continue;
-    const reserved =
-      typeof snap.data()?.reservedStock === 'number' ? snap.data()!.reservedStock : 0;
-    tx.update(ref, { reservedStock: Math.max(0, reserved - item.quantity) });
+    const deltas = deltasByProduct.get(item.productId) ?? [];
+    deltas.push({ variantId: item.variantId ?? null, reservedDelta: -item.quantity });
+    deltasByProduct.set(item.productId, deltas);
   }
+  const productIds = [...deltasByProduct.keys()];
+  if (productIds.length === 0) return;
+  const refs = productIds.map((id) =>
+    db.collection('stores').doc(order.storeId).collection('products').doc(id),
+  );
+  const snaps = await tx.getAll(...refs);
+  snaps.forEach((snap, i) => {
+    if (!snap.exists) return;
+    tx.update(refs[i], applyStockDeltas(snap.data() ?? {}, deltasByProduct.get(productIds[i])!));
+  });
 }
 
 export type PendingActionInput = {

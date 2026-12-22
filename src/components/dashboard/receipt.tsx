@@ -5,6 +5,7 @@ import * as React from 'react';
 import type { Transaction, ReceiptSettings, User } from '@/lib/types';
 import { getReceiptSettings, defaultReceiptSettings } from '@/lib/receipt-settings';
 import { ShoppingCart } from 'lucide-react';
+import { cartLineKey, priceSourceLabel } from '@/lib/pricing';
 
 type ReceiptProps = {
     transaction: Transaction;
@@ -64,8 +65,13 @@ export function Receipt({ transaction, users }: ReceiptProps) {
       <div className="border-t border-dashed border-black" />
       <div className="my-2 space-y-1">
         {transaction.items.map((item) => (
-          <div key={item.productId}>
+          <div key={cartLineKey(item.productId, item.variantId ?? null)}>
             <p>{item.productName}</p>
+            {priceSourceLabel(item.priceSource) && (item.normalPrice ?? item.price) > item.price && (
+              <p className="text-xs">
+                {priceSourceLabel(item.priceSource)} (normal Rp {(item.normalPrice ?? 0).toLocaleString('id-ID')})
+              </p>
+            )}
             {item.notes && (
               <p className="text-xs italic text-gray-600 pl-2"> &#x21B3; {item.notes}</p>
             )}

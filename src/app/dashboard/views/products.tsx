@@ -52,8 +52,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { db, auth } from '@/lib/firebase';
-import { doc, deleteDoc, updateDoc } from 'firebase/firestore';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
@@ -65,6 +63,8 @@ import { Label } from '@/components/ui/label';
 import { AIConfirmationDialog } from '@/components/dashboard/ai-confirmation-dialog';
 import { DescriptionGeneratorOutput } from '@/ai/flows/description-generator';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
+import { productMutation } from '@/lib/pending-order-client';
+import { hasVariants, productAvailableStock, productDisplayPrice } from '@/lib/pricing';
 
 function StockInput({ product, onStockChange, isUpdating }: { product: Product; onStockChange: (productId: string, newStock: number) => void; isUpdating: boolean; }) {
   const [currentStock, setCurrentStock] = React.useState(product.stock);
@@ -151,7 +151,29 @@ function ProductDetailsDialog({
             )}
           </p>
           {userRole === 'admin' && <p><strong>Harga Pokok:</strong> Rp {product.costPrice.toLocaleString('id-ID')}</p>}
-          <p><strong>Harga Jual:</strong> Rp {product.price.toLocaleString('id-ID')}</p>
+          <p><strong>Harga Jual:</strong> {hasVariants(product) ? `mulai Rp ${productDisplayPrice(product).toLocaleString('id-ID')}` : `Rp ${product.price.toLocaleString('id-ID')}`}</p>
+          {hasVariants(product) && (
+            <div className="space-y-1">
+              <p><strong>Varian:</strong></p>
+              {(product.variants ?? []).map((variant) => (
+                <p key={variant.id} className="text-muted-foreground">
+                  {variant.name}
+                  {variant.sku ? ` (${variant.sku})` : ''} — Rp {variant.price.toLocaleString('id-ID')},
+                  stok {variant.stock}
+                  {(variant.reservedStock ?? 0) > 0 ? ` (direservasi ${variant.reservedStock})` : ''}
+                  {(variant.wholesaleTiers?.length ?? 0) > 0
+                    ? `, grosir ${variant.wholesaleTiers!.map((t) => `≥${t.minQty}: Rp ${t.price.toLocaleString('id-ID')}`).join(', ')}`
+                    : ''}
+                </p>
+              ))}
+            </div>
+          )}
+          {!hasVariants(product) && (product.wholesaleTiers?.length ?? 0) > 0 && (
+            <p><strong>Harga grosir:</strong> {product.wholesaleTiers!.map((t) => `≥${t.minQty}: Rp ${t.price.toLocaleString('id-ID')}`).join(', ')}</p>
+          )}
+          {!hasVariants(product) && product.memberPrices && Object.keys(product.memberPrices).length > 0 && (
+            <p><strong>Harga member:</strong> {Object.entries(product.memberPrices).map(([tier, price]) => `${tier} Rp ${Number(price).toLocaleString('id-ID')}`).join(', ')}</p>
+          )}
           {product.description && (
              <div>
                 <p><strong>Deskripsi:</strong></p>
@@ -212,10 +234,9 @@ export default function Products() {
     }
     
     setUpdatingStock(productId);
-    const productRef = doc(db, 'stores', currentStoreId, 'products', productId);
 
     try {
-      await updateDoc(productRef, { stock: newStock });
+      await productMutation({ action: 'stock', storeId: currentStoreId, productId, stock: newStock });
       toast({
           title: 'Status Stok Diperbarui',
           description: `Ketersediaan produk telah diperbarui.`,
@@ -226,8 +247,9 @@ export default function Products() {
       toast({
         variant: 'destructive',
         title: 'Gagal Memperbarui Stok',
-        description: 'Terjadi kesalahan. Coba lagi.',
+        description: (error as Error).message || 'Terjadi kesalahan. Coba lagi.',
       });
+      refreshData();
     } finally {
       setTimeout(() => setUpdatingStock(null), 500); // give a bit of time for visual feedback
     }
@@ -250,7 +272,7 @@ export default function Products() {
     if (!selectedProduct || !currentStoreId) return;
     
     try {
-        await deleteDoc(doc(db, 'stores', currentStoreId, 'products', selectedProduct.id));
+        await productMutation({ action: 'delete', storeId: currentStoreId, productId: selectedProduct.id });
         toast({
             title: 'Produk Dihapus!',
             description: `Produk "${selectedProduct.name}" telah berhasil dihapus.`,
@@ -260,7 +282,7 @@ export default function Products() {
         toast({
             variant: 'destructive',
             title: 'Gagal Menghapus Produk',
-            description: 'Terjadi kesalahan saat menghapus produk dari database.'
+            description: (error as Error).message || 'Terjadi kesalahan saat menghapus produk dari database.'
         });
         console.error("Error deleting product:", error);
     } finally {
@@ -288,8 +310,17 @@ export default function Products() {
 
   const filteredProducts = React.useMemo(() => {
     if (!products) return [];
+    const needle = searchTerm.toLowerCase();
     return products.filter(product => {
-      const matchesSearch = product.name.toLowerCase().includes(searchTerm.toLowerCase());
+      const matchesSearch =
+        product.name.toLowerCase().includes(needle) ||
+        (product.attributes.barcode ?? '').toLowerCase().includes(needle) ||
+        (product.variants ?? []).some(
+          (variant) =>
+            variant.name.toLowerCase().includes(needle) ||
+            (variant.sku ?? '').toLowerCase().includes(needle) ||
+            (variant.barcode ?? '').toLowerCase().includes(needle),
+        );
       const matchesCategory = selectedCategories.size === 0 || selectedCategories.has(product.category);
       return matchesSearch && matchesCategory;
     });
@@ -413,12 +444,22 @@ export default function Products() {
               ) : (
                 filteredProducts.map((product) => (
                   <TableRow key={product.id} className="cursor-pointer" onClick={() => handleRowClick(product)}>
-                    <TableCell className="font-medium">{product.name}</TableCell>
+                    <TableCell className="font-medium">
+                      {product.name}
+                      {hasVariants(product) && (
+                        <Badge variant="secondary" className="ml-2">{product.variants!.length} varian</Badge>
+                      )}
+                    </TableCell>
                     <TableCell className="hidden md:table-cell">
                       <Badge variant="outline">{product.category}</Badge>
                     </TableCell>
                     <TableCell className="text-center font-mono" onClick={(e) => e.stopPropagation()}>
-                       {isAdmin ? (
+                       {hasVariants(product) ? (
+                         <span title="Stok per varian diubah lewat form produk">
+                           {product.stock}
+                           <span className="block text-xs text-muted-foreground">tersedia {productAvailableStock(product)}</span>
+                         </span>
+                       ) : isAdmin ? (
                          <StockInput
                           product={product}
                           onStockChange={handleStockChange}
@@ -429,7 +470,7 @@ export default function Products() {
                        )}
                     </TableCell>
                     <TableCell className="text-right hidden md:table-cell">
-                      Rp {product.price.toLocaleString('id-ID')}
+                      {hasVariants(product) ? 'mulai ' : ''}Rp {productDisplayPrice(product).toLocaleString('id-ID')}
                     </TableCell>
                   </TableRow>
                 ))

@@ -16,7 +16,7 @@ export async function POST(req: NextRequest) {
     if (!payload || typeof payload !== 'object') {
       return NextResponse.json({ error: 'Data pesanan tidak sah.' }, { status: 400 });
     }
-    const { storeId, customer, cart, deliveryMethod, notes, expiryDays } = payload as Record<
+    const { storeId, customer, customerId, cart, deliveryMethod, notes, expiryDays } = payload as Record<
       string,
       unknown
     >;
@@ -40,6 +40,7 @@ export async function POST(req: NextRequest) {
       source: 'kasir',
       createdBy: { uid: caller.uid, name: caller.name },
       expiryDaysOverride: typeof expiryDays === 'number' ? expiryDays : undefined,
+      customerId: typeof customerId === 'string' ? customerId : undefined,
     });
 
     return NextResponse.json({

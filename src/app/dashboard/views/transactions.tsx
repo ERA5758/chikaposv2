@@ -42,7 +42,7 @@ import { cn } from '@/lib/utils';
 import { useAuth } from '@/contexts/auth-context';
 import { useDashboard } from '@/contexts/dashboard-context';
 import { db, auth } from '@/lib/firebase';
-import { doc, writeBatch, updateDoc, runTransaction, increment } from 'firebase/firestore';
+import { doc, writeBatch, updateDoc } from 'firebase/firestore';
 import { useToast } from '@/hooks/use-toast';
 import {
   AlertDialog,
@@ -61,6 +61,8 @@ import { Calendar } from '@/components/ui/calendar';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tooltip, TooltipContent, TooltipProvider } from '@/components/ui/tooltip';
 import { OrderReadyDialog } from '@/components/dashboard/order-ready-dialog';
+import { cartLineKey, priceSourceLabel } from '@/lib/pricing';
+import { refundTransaction } from '@/lib/pending-order-client';
 
 type TransactionsProps = {
     onPrintRequest: (transaction: Transaction) => void;
@@ -115,29 +117,13 @@ export function TransactionDetailsDialog({
     };
       
     const handleRefund = async () => {
-        if (!transactionToRefund || !activeStore || !feeSettings) return;
+        if (!transactionToRefund || !activeStore) return;
         setIsActionLoading(true);
         try {
-            await runTransaction(db, async (transactionRun) => {
-                const storeRef = doc(db, 'stores', activeStore.id);
-                const transRef = doc(db, 'stores', activeStore.id, 'transactions', transactionToRefund.id);
-                for (const item of transactionToRefund.items) {
-                     if (!item.productId.startsWith('manual-')) {
-                        const productRef = doc(db, 'stores', activeStore.id, 'products', item.productId);
-                        transactionRun.update(productRef, { stock: increment(item.quantity) });
-                     }
-                }
-                if (transactionToRefund.customerId !== 'N/A' && dashboardData.customers.find(c => c.id === transactionToRefund.customerId)) {
-                    const customerRef = doc(db, 'stores', activeStore.id, 'customers', transactionToRefund.customerId);
-                    const pointsToRevert = transactionToRefund.pointsRedeemed - transactionToRefund.pointsEarned;
-                    transactionRun.update(customerRef, { loyaltyPoints: increment(pointsToRevert) });
-                }
-                const feeFromPercentage = transactionToRefund.totalAmount * feeSettings.feePercentage;
-                const feeCappedAtMin = Math.max(feeFromPercentage, feeSettings.minFeeRp);
-                const feeToRefund = Math.min(feeCappedAtMin, feeSettings.maxFeeRp) / feeSettings.tokenValueRp;
-                transactionRun.update(storeRef, { pradanaTokenBalance: increment(feeToRefund) });
-                transactionRun.update(transRef, { status: 'Dibatalkan' });
-            });
+            // Refund di server: stok kembali per varian/produk, poin
+            // dan token dikembalikan, transaksi yang sudah batal
+            // ditolak agar tidak dobel.
+            await refundTransaction(activeStore.id, transactionToRefund.id);
             toast({ title: "Transaksi Dibatalkan", description: "Stok, poin, dan token telah dikembalikan." });
             refreshData();
             setTransactionToRefund(null);
@@ -177,10 +163,16 @@ export function TransactionDetailsDialog({
                    <div className="space-y-2">
                         <p className="font-medium">Item Dibeli</p>
                         {transaction.items.map(item => (
-                            <div key={item.productId} className="flex justify-between items-start text-sm">
+                            <div key={cartLineKey(item.productId, item.variantId ?? null)} className="flex justify-between items-start text-sm">
                                 <div>
                                     <p>{item.productName}</p>
-                                    <p className="text-muted-foreground">{item.quantity} x Rp {item.price.toLocaleString('id-ID')}</p>
+                                    <p className="text-muted-foreground">
+                                        {item.quantity} x Rp {item.price.toLocaleString('id-ID')}
+                                        {(item.normalPrice ?? item.price) > item.price && (
+                                            <span className="ml-2 line-through">Rp {(item.normalPrice ?? 0).toLocaleString('id-ID')}</span>
+                                        )}
+                                        {priceSourceLabel(item.priceSource) ? ` (${priceSourceLabel(item.priceSource)})` : ''}
+                                    </p>
                                     {item.notes && <p className="text-xs italic text-blue-600 pl-2"> &#x21B3; {item.notes}</p>}
                                 </div>
                                 <p>Rp {(item.quantity * item.price).toLocaleString('id-ID')}</p>

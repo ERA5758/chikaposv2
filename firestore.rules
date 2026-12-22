@@ -123,8 +123,21 @@ service cloud.firestore {
         allow write: if false;
       }
 
+      // Produk retail: mutasi (harga/stok/varian/reservasi) hanya
+      // lewat API server (Admin SDK) agar transaksional dan
+      // reservedStock tidak bisa diubah klien. F&B dan toko lama
+      // belum terklasifikasi tetap memakai jalur kliennya; klasifikasikan
+      // toko lama lewat panel superadmin agar perlindungan retail penuh.
+      match /products/{documentId} {
+        allow read: if isSuperAdmin() || isStoreMember(storeId);
+        allow write: if isSuperAdmin() ||
+          (isStoreMember(storeId) &&
+            get(/databases/$(database)/documents/stores/$(storeId)).data.get('storeType', '') != 'retail');
+      }
+
       match /{subcollection}/{documentId} {
         allow read, write: if subcollection != 'tokenAdjustments' &&
+          subcollection != 'products' &&
           (isSuperAdmin() || isStoreMember(storeId));
       }
     }

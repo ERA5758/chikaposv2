@@ -28,8 +28,7 @@ import * as React from 'react';
 import { Loader, ScanBarcode, Upload, Sparkles } from 'lucide-react';
 import { BarcodeScanner } from './barcode-scanner';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '../ui/dialog';
-import { db, storage, auth } from '@/lib/firebase';
-import { doc, updateDoc } from 'firebase/firestore';
+import { storage, auth } from '@/lib/firebase';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { uploadImageToR2, isR2NotConfigured } from '@/lib/upload-image';
 import Image from 'next/image';
@@ -37,6 +36,11 @@ import { Textarea } from '../ui/textarea';
 import { useDashboard } from '@/contexts/dashboard-context';
 import { AIConfirmationDialog } from './ai-confirmation-dialog';
 import { DescriptionGeneratorOutput } from '@/ai/flows/description-generator';
+import { Switch } from '@/components/ui/switch';
+import { Label } from '@/components/ui/label';
+import { PricingFields, VariantsEditor, type PricingDraft } from './variant-pricing-editor';
+import type { ProductVariant } from '@/lib/pricing';
+import { productMutation } from '@/lib/pending-order-client';
 
 
 const FormSchema = z.object({
@@ -47,6 +51,7 @@ const FormSchema = z.object({
   price: z.coerce.number().min(0, "Harga harus diisi"),
   costPrice: z.coerce.number().min(0).optional(),
   brand: z.string().min(2, { message: 'Merek harus minimal 2 karakter.' }),
+  stock: z.coerce.number().min(0).optional(),
 });
 
 type FormValues = z.infer<typeof FormSchema>;
@@ -66,6 +71,12 @@ export function EditProductForm({ setDialogOpen, userRole, onProductUpdated, act
   const [imageFile, setImageFile] = React.useState<File | null>(null);
   const [imagePreview, setImagePreview] = React.useState<string | null>(product.imageUrl);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
+  const [useVariants, setUseVariants] = React.useState((product.variants?.length ?? 0) > 0);
+  const [variants, setVariants] = React.useState<ProductVariant[]>(product.variants ?? []);
+  const [pricing, setPricing] = React.useState<PricingDraft>({
+    wholesaleTiers: product.wholesaleTiers ?? [],
+    memberPrices: product.memberPrices ?? {},
+  });
   const { dashboardData } = useDashboard();
   const { feeSettings, products } = dashboardData;
 
@@ -80,6 +91,7 @@ export function EditProductForm({ setDialogOpen, userRole, onProductUpdated, act
       brand: product.attributes.brand,
       category: product.category,
       description: product.description || '',
+      stock: product.stock,
     },
   });
 
@@ -126,8 +138,11 @@ export function EditProductForm({ setDialogOpen, userRole, onProductUpdated, act
 
 
   async function onSubmit(data: FormValues) {
+    if (useVariants && variants.length === 0) {
+        toast({ variant: 'destructive', title: 'Varian Kosong', description: 'Tambahkan minimal satu varian, atau matikan produk bervarian.'});
+        return;
+    }
     setIsLoading(true);
-    const productRef = doc(db, 'stores', activeStore.id, 'products', product.id);
 
     try {
         let imageUrl = product.imageUrl;
@@ -149,15 +164,25 @@ export function EditProductForm({ setDialogOpen, userRole, onProductUpdated, act
             }
         }
 
-        await updateDoc(productRef, {
+        // Simpan lewat API server: reservedStock dipertahankan dari
+        // database, stok tidak bisa di bawah reservasi, struktur
+        // varian terkunci selama ada pending aktif, SKU/barcode unik.
+        await productMutation({
+            action: 'update',
+            storeId: activeStore.id,
+            productId: product.id,
             name: data.name,
             category: data.category,
             description: data.description || '',
+            brand: data.brand,
+            barcode: data.barcode || '',
             price: data.price,
-            costPrice: (userRole === 'admin') ? data.costPrice : product.costPrice,
-            'attributes.brand': data.brand,
-            'attributes.barcode': data.barcode || '',
-            imageUrl: imageUrl, // Save the new or existing image URL
+            costPrice: (userRole === 'admin') ? data.costPrice : undefined,
+            stock: data.stock,
+            imageUrl: imageUrl,
+            variants: useVariants ? variants : [],
+            wholesaleTiers: useVariants ? [] : pricing.wholesaleTiers,
+            memberPrices: useVariants ? {} : pricing.memberPrices,
         });
         
         toast({
@@ -173,7 +198,7 @@ export function EditProductForm({ setDialogOpen, userRole, onProductUpdated, act
         toast({
             variant: 'destructive',
             title: 'Gagal Memperbarui Produk',
-            description: 'Terjadi kesalahan saat menyimpan perubahan. Silakan coba lagi.',
+            description: (error as Error).message || 'Terjadi kesalahan saat menyimpan perubahan. Silakan coba lagi.',
         });
     } finally {
         setIsLoading(false);
@@ -326,6 +351,18 @@ export function EditProductForm({ setDialogOpen, userRole, onProductUpdated, act
               />
           )}
           
+          <div className="flex items-center justify-between rounded-md border p-3">
+            <div>
+              <Label htmlFor="edit-use-variants">Produk bervarian</Label>
+              <p className="text-xs text-muted-foreground">Ukuran/warna/dll, tiap varian harga &amp; stok sendiri.</p>
+            </div>
+            <Switch id="edit-use-variants" checked={useVariants} onCheckedChange={setUseVariants} />
+          </div>
+
+          {useVariants ? (
+            <VariantsEditor variants={variants} onChange={setVariants} />
+          ) : (
+            <>
           <FormField
               control={form.control}
               name="price"
@@ -339,6 +376,26 @@ export function EditProductForm({ setDialogOpen, userRole, onProductUpdated, act
                   </FormItem>
               )}
           />
+
+          <FormField
+              control={form.control}
+              name="stock"
+              render={({ field }) => (
+                  <FormItem>
+                  <FormLabel>
+                    Stok Fisik{(product.reservedStock ?? 0) > 0 ? ` (direservasi pending: ${product.reservedStock})` : ''}
+                  </FormLabel>
+                  <FormControl>
+                      <Input type="number" {...field} />
+                  </FormControl>
+                  <FormMessage />
+                  </FormItem>
+              )}
+          />
+
+          <PricingFields value={pricing} onChange={setPricing} />
+            </>
+          )}
           
           <Button type="submit" className="w-full" disabled={isLoading}>
             {isLoading && <Loader className="mr-2 h-4 w-4 animate-spin" />}

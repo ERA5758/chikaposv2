@@ -11,7 +11,7 @@ import {
 } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import type { Product, Customer, CartItem, Transaction } from '@/lib/types';
+import type { Product, Customer, CartItem, Transaction, ProductVariant } from '@/lib/types';
 import {
   Search,
   PlusCircle,
@@ -65,7 +65,18 @@ import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { Label } from '@/components/ui/label';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { availableStock, paidAmountOf, remainingAmountOf } from '@/lib/pending-order';
+import { paidAmountOf, remainingAmountOf } from '@/lib/pending-order';
+import {
+  cartLineKey,
+  findByBarcode,
+  hasVariants,
+  priceSourceLabel,
+  productAvailableStock,
+  productDisplayPrice,
+  resolveUnitPrice,
+  sellableUnit,
+} from '@/lib/pricing';
+import { Badge } from '@/components/ui/badge';
 import { createHoldOrder, pendingOrderAction, posCheckout } from '@/lib/pending-order-client';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useAuth } from '@/contexts/auth-context';
@@ -79,6 +90,10 @@ import { Textarea } from '@/components/ui/textarea';
 type POSProps = {
   onPrintRequest: (transaction: Transaction) => void;
 };
+
+// Baris keranjang kasir; snapshot = harga pending order yang
+// dijanjikan ke pelanggan (tidak dihitung ulang grosir/member).
+type POSCartItem = CartItem & { snapshot?: boolean };
 
 function NoteDialog({ open, onOpenChange, note, onSave }: { open: boolean, onOpenChange: (open: boolean) => void, note: string, onSave: (newNote: string) => void }) {
     const [currentNote, setCurrentNote] = React.useState(note);
@@ -123,7 +138,8 @@ export default function POS({ onPrintRequest }: POSProps) {
   const { toast } = useToast();
   
   const [isProcessingCheckout, setIsProcessingCheckout] = React.useState(false);
-  const [cart, setCart] = React.useState<CartItem[]>([]);
+  const [cart, setCart] = React.useState<POSCartItem[]>([]);
+  const [variantPickerProduct, setVariantPickerProduct] = React.useState<Product | null>(null);
   const [selectedCustomer, setSelectedCustomer] = React.useState<Customer | undefined>(undefined);
   const [searchTerm, setSearchTerm] = React.useState('');
   const [paymentMethod, setPaymentMethod] = React.useState<'Cash' | 'Card' | 'QRIS'>('Cash');
@@ -133,7 +149,7 @@ export default function POS({ onPrintRequest }: POSProps) {
   const [discountValue, setDiscountValue] = React.useState(0);
   const [pointsToRedeem, setPointsToRedeem] = React.useState(0);
   const [isCheckoutConfirmationOpen, setIsCheckoutConfirmationOpen] = React.useState(false);
-  const [noteProduct, setNoteProduct] = React.useState<CartItem | null>(null);
+  const [noteProduct, setNoteProduct] = React.useState<POSCartItem | null>(null);
   const [isHoldDialogOpen, setIsHoldDialogOpen] = React.useState(false);
   const [holdName, setHoldName] = React.useState('');
   const [holdPhone, setHoldPhone] = React.useState('');
@@ -150,15 +166,18 @@ export default function POS({ onPrintRequest }: POSProps) {
     : undefined;
   const pendingPaidAmount = activePendingOrder ? paidAmountOf(activePendingOrder) : 0;
 
-  // Stok yang boleh masuk keranjang: tersedia (fisik - reservasi),
-  // ditambah reservasi milik pending yang sedang dilunasi ini.
-  const cartStockLimit = React.useCallback((product: Product) => {
-    let limit = availableStock(product);
+  // Stok yang boleh masuk keranjang per unit jual (varian/produk):
+  // tersedia (fisik - reservasi), ditambah reservasi milik pending
+  // yang sedang dilunasi ini untuk unit yang sama.
+  const cartStockLimit = React.useCallback((product: Product, variantId?: string | null) => {
+    const unit = sellableUnit(product, variantId ?? null);
+    if (!unit) return 0;
+    let limit = unit.available;
     if (activePendingOrder?.stockReserved) {
       const pendingQty = activePendingOrder.items
-        .filter(i => i.productId === product.id)
+        .filter(i => cartLineKey(i.productId, i.variantId ?? null) === cartLineKey(product.id, variantId ?? null))
         .reduce((sum, i) => sum + i.quantity, 0);
-      limit += Math.min(product.reservedStock ?? 0, pendingQty);
+      limit += Math.min(unit.reservedStock, pendingQty);
     }
     return limit;
   }, [activePendingOrder]);
@@ -179,7 +198,7 @@ export default function POS({ onPrintRequest }: POSProps) {
                 description: (error as Error).message,
             });
         });
-        setCart(order.items);
+        setCart(order.items.map(item => ({ ...item, snapshot: true })));
         setSelectedCustomer(order.customer);
         toast({
             title: "Pesanan Dimuat",
@@ -195,33 +214,40 @@ export default function POS({ onPrintRequest }: POSProps) {
     label: c.name,
   }));
 
-  const addToCart = (product: Product) => {
+  const addToCart = (product: Product, variant?: ProductVariant) => {
     if (!activeStore) return;
-    const stockInStore = cartStockLimit(product);
+    if (hasVariants(product) && !variant) {
+      setVariantPickerProduct(product);
+      return;
+    }
+    const unit = sellableUnit(product, variant?.id ?? null);
+    if (!unit) return;
+    const stockInStore = cartStockLimit(product, variant?.id ?? null);
+    const key = cartLineKey(product.id, variant?.id ?? null);
 
     if (stockInStore === 0) {
       toast({
         variant: 'destructive',
         title: 'Stok Habis',
-        description: `${product.name} saat ini stoknya habis di toko ini.`,
+        description: `${unit.displayName} saat ini stoknya habis di toko ini.`,
       });
       return;
     }
     setCart((prevCart) => {
       const existingItem = prevCart.find(
-        (item) => item.productId === product.id
+        (item) => cartLineKey(item.productId, item.variantId ?? null) === key
       );
       if (existingItem) {
         if (existingItem.quantity >= stockInStore) {
           toast({
             variant: 'destructive',
             title: 'Batas Stok Tercapai',
-            description: `Hanya ${stockInStore} unit ${product.name} yang tersedia.`,
+            description: `Hanya ${stockInStore} unit ${unit.displayName} yang tersedia.`,
           });
           return prevCart;
         }
         return prevCart.map((item) =>
-          item.productId === product.id
+          cartLineKey(item.productId, item.variantId ?? null) === key
             ? { ...item, quantity: item.quantity + 1 }
             : item
         );
@@ -230,34 +256,39 @@ export default function POS({ onPrintRequest }: POSProps) {
         ...prevCart,
         {
           productId: product.id,
-          productName: product.name,
+          productName: unit.displayName,
+          ...(unit.variantId ? { variantId: unit.variantId, variantName: unit.variantName ?? '' } : {}),
+          ...(unit.sku ? { sku: unit.sku } : {}),
           quantity: 1,
-          price: product.price,
+          price: unit.price,
+          normalPrice: unit.price,
           notes: '',
         },
       ];
     });
+    setVariantPickerProduct(null);
   };
 
-  const updateQuantity = (productId: string, quantity: number) => {
+  const updateQuantity = (key: string, quantity: number) => {
     if (quantity <= 0) {
-      removeFromCart(productId);
+      removeFromCart(key);
       return;
     }
     if (!activeStore) return;
 
-    const product = products.find(p => p.id === productId);
-    const stockInStore = product ? cartStockLimit(product) : 0;
+    const line = cart.find(item => cartLineKey(item.productId, item.variantId ?? null) === key);
+    const product = line ? products.find(p => p.id === line.productId) : undefined;
+    const stockInStore = product ? cartStockLimit(product, line?.variantId ?? null) : 0;
 
-    if (product && quantity > stockInStore) {
+    if (product && line && quantity > stockInStore) {
       toast({
         variant: 'destructive',
         title: 'Batas Stok Tercapai',
-        description: `Hanya ${stockInStore} unit ${product.name} yang tersedia.`,
+        description: `Hanya ${stockInStore} unit ${line.productName} yang tersedia.`,
       });
       setCart((prevCart) =>
         prevCart.map((item) =>
-          item.productId === productId ? { ...item, quantity: stockInStore } : item
+          cartLineKey(item.productId, item.variantId ?? null) === key ? { ...item, quantity: stockInStore } : item
         )
       );
       return;
@@ -265,45 +296,76 @@ export default function POS({ onPrintRequest }: POSProps) {
 
     setCart((prevCart) =>
       prevCart.map((item) =>
-        item.productId === productId ? { ...item, quantity } : item
+        cartLineKey(item.productId, item.variantId ?? null) === key ? { ...item, quantity } : item
       )
     );
   };
 
-  const removeFromCart = (productId: string) => {
+  const removeFromCart = (key: string) => {
     setCart((prevCart) =>
-      prevCart.filter((item) => item.productId !== productId)
+      prevCart.filter((item) => cartLineKey(item.productId, item.variantId ?? null) !== key)
     );
   };
 
   const handleBarcodeScanned = (barcode: string) => {
-    const product = products.find(p => p.attributes.barcode === barcode);
-    if (product) {
-      addToCart(product);
+    // Barcode/SKU varian langsung memasukkan varian itu; barcode
+    // produk bervarian membuka pemilih varian.
+    const match = findByBarcode(products, barcode);
+    if (match?.variant) {
+      addToCart(match.product, match.variant);
       toast({
-        title: 'Produk Ditambahkan!',
-        description: `${product.name} telah ditambahkan ke keranjang.`,
+        title: 'Varian Ditambahkan!',
+        description: `${match.product.name} — ${match.variant.name} telah ditambahkan ke keranjang.`,
+      });
+      setIsScannerOpen(false);
+    } else if (match) {
+      addToCart(match.product);
+      toast({
+        title: hasVariants(match.product) ? 'Pilih Varian' : 'Produk Ditambahkan!',
+        description: hasVariants(match.product)
+          ? `${match.product.name} punya varian; pilih variannya.`
+          : `${match.product.name} telah ditambahkan ke keranjang.`,
       });
       setIsScannerOpen(false);
     } else {
       toast({
         variant: 'destructive',
         title: 'Produk Tidak Ditemukan',
-        description: `Tidak ada produk dengan barcode: ${barcode}`,
+        description: `Tidak ada produk/varian dengan barcode: ${barcode}`,
       });
     }
   };
   
-  const handleNoteSave = (productId: string, newNote: string) => {
+  const handleNoteSave = (key: string, newNote: string) => {
     setCart(currentCart =>
         currentCart.map(item =>
-            item.productId === productId ? { ...item, notes: newNote } : item
+            cartLineKey(item.productId, item.variantId ?? null) === key ? { ...item, notes: newNote } : item
         )
     );
   };
 
+  // Harga tampil keranjang: grosir/member termurah menurut qty +
+  // tier pelanggan terpilih; baris snapshot pending tetap harga
+  // saat pesan. Server menghitung ulang dengan aturan yang sama.
+  const pricedCart = React.useMemo(() => cart.map((item) => {
+    if (item.snapshot) {
+      return { ...item, priceSource: 'snapshot' as const, normalPrice: item.normalPrice ?? item.price };
+    }
+    const product = products.find(p => p.id === item.productId);
+    const unit = product ? sellableUnit(product, item.variantId ?? null) : null;
+    if (!unit) return item;
+    const resolved = resolveUnitPrice({
+      normalPrice: unit.price,
+      wholesaleTiers: unit.wholesaleTiers,
+      memberPrices: unit.memberPrices,
+      quantity: item.quantity,
+      memberTier: selectedCustomer?.memberTier ?? null,
+    });
+    return { ...item, price: resolved.price, normalPrice: resolved.normalPrice, priceSource: resolved.source };
+  }), [cart, products, selectedCustomer]);
+
   const { subtotal, discountAmount, taxAmount, serviceFeeAmount, totalAmount } = React.useMemo(() => {
-    const currentSubtotal = cart.reduce(
+    const currentSubtotal = pricedCart.reduce(
       (total, item) => total + item.price * item.quantity,
       0
     );
@@ -330,7 +392,7 @@ export default function POS({ onPrintRequest }: POSProps) {
       serviceFeeAmount: currentServiceFeeAmount,
       totalAmount: currentTotalAmount,
     };
-  }, [cart, discountType, discountValue, activeStore?.financialSettings]);
+  }, [pricedCart, discountType, discountValue, activeStore?.financialSettings]);
 
   const pointSettings = activeStore?.pointEarningSettings || { rpPerPoint: 10000 };
   const pointsEarned = (selectedCustomer && pointSettings.rpPerPoint > 0)
@@ -360,9 +422,19 @@ export default function POS({ onPrintRequest }: POSProps) {
     setPointsToRedeem(value);
   }
 
-  const filteredProducts = (products || []).filter((product) =>
-    product.name.toLowerCase().includes(searchTerm.toLowerCase())
-  );
+  const filteredProducts = (products || []).filter((product) => {
+    const needle = searchTerm.toLowerCase();
+    return (
+      product.name.toLowerCase().includes(needle) ||
+      (product.attributes.barcode ?? '').toLowerCase().includes(needle) ||
+      (product.variants ?? []).some(
+        (variant) =>
+          variant.name.toLowerCase().includes(needle) ||
+          (variant.sku ?? '').toLowerCase().includes(needle) ||
+          (variant.barcode ?? '').toLowerCase().includes(needle),
+      )
+    );
+  });
 
   const handleCheckout = async () => {
     setIsCheckoutConfirmationOpen(false);
@@ -390,7 +462,7 @@ export default function POS({ onPrintRequest }: POSProps) {
       // status Selesai. DP tidak dihitung ulang sebagai pendapatan.
       const result = await posCheckout({
         storeId: activeStore.id,
-        cart: cart.map(item => ({ productId: item.productId, quantity: item.quantity, notes: item.notes })),
+        cart: cart.map(item => ({ productId: item.productId, variantId: item.variantId, quantity: item.quantity, notes: item.notes })),
         customerId: selectedCustomer?.id,
         customerName: selectedCustomer?.name,
         discountType,
@@ -436,7 +508,8 @@ export default function POS({ onPrintRequest }: POSProps) {
       const result = await createHoldOrder({
         storeId: activeStore.id,
         customer: { name, phone, address: selectedCustomer?.address },
-        cart: cart.map(item => ({ productId: item.productId, quantity: item.quantity, notes: item.notes })),
+        customerId: selectedCustomer?.id,
+        cart: cart.map(item => ({ productId: item.productId, variantId: item.variantId, quantity: item.quantity, notes: item.notes })),
         deliveryMethod: holdDelivery,
         notes: holdNotes,
         expiryDays: Number(holdExpiryDays) || undefined,
@@ -493,7 +566,9 @@ export default function POS({ onPrintRequest }: POSProps) {
                       <Skeleton key={i} className="aspect-square w-full rounded-lg" />
                     ))
                   ) : filteredProducts.map((product) => {
-                    const stockInStore = cartStockLimit(product);
+                    const stockInStore = hasVariants(product)
+                      ? (product.variants ?? []).reduce((sum, v) => sum + cartStockLimit(product, v.id), 0)
+                      : cartStockLimit(product);
                     const isOutOfStock = stockInStore === 0;
                     return (
                       <Card
@@ -524,7 +599,12 @@ export default function POS({ onPrintRequest }: POSProps) {
                         </div>
                         <div className="p-3">
                           <h3 className="font-semibold truncate text-sm">{product.name}</h3>
-                          <p className="text-xs text-muted-foreground">Rp {product.price.toLocaleString('id-ID')}</p>
+                          <p className="text-xs text-muted-foreground">
+                            {hasVariants(product) ? 'mulai ' : ''}Rp {productDisplayPrice(product).toLocaleString('id-ID')}
+                          </p>
+                          {hasVariants(product) && (
+                            <Badge variant="secondary" className="mt-1">{product.variants!.length} varian • stok {productAvailableStock(product)}</Badge>
+                          )}
                         </div>
                       </Card>
                     )
@@ -619,13 +699,22 @@ export default function POS({ onPrintRequest }: POSProps) {
 
               <ScrollArea className="h-[250px] w-full">
                 <div className="space-y-4 pr-4">
-                  {cart.length > 0 ? (
-                    cart.map((item) => (
-                      <div key={item.productId} className="flex items-start gap-4">
+                  {pricedCart.length > 0 ? (
+                    pricedCart.map((item) => {
+                      const key = cartLineKey(item.productId, item.variantId ?? null);
+                      const sourceLabel = priceSourceLabel(item.priceSource);
+                      return (
+                      <div key={key} className="flex items-start gap-4">
                         <div className="flex-1">
                           <p className="font-medium">{item.productName}</p>
                           <p className="text-sm text-muted-foreground">
                             Rp {item.price.toLocaleString('id-ID')}
+                            {(item.normalPrice ?? item.price) > item.price && (
+                              <span className="ml-2 line-through">Rp {(item.normalPrice ?? 0).toLocaleString('id-ID')}</span>
+                            )}
+                            {sourceLabel && (
+                              <Badge variant="secondary" className="ml-2">{sourceLabel}</Badge>
+                            )}
                           </p>
                           {item.notes && (
                             <p className="text-xs text-muted-foreground italic pl-2 border-l-2 ml-2 my-1">
@@ -639,7 +728,7 @@ export default function POS({ onPrintRequest }: POSProps) {
                             size="icon"
                             className="h-7 w-7"
                             onClick={() =>
-                              updateQuantity(item.productId, item.quantity - 1)
+                              updateQuantity(key, item.quantity - 1)
                             }
                           >
                             <MinusCircle className="h-4 w-4" />
@@ -648,7 +737,7 @@ export default function POS({ onPrintRequest }: POSProps) {
                             type="number"
                             className="w-14 h-8 text-center"
                             value={item.quantity}
-                            onChange={(e) => updateQuantity(item.productId, parseInt(e.target.value) || 0)}
+                            onChange={(e) => updateQuantity(key, parseInt(e.target.value) || 0)}
                             onFocus={(e) => e.target.select()}
                           />
                           <Button
@@ -656,7 +745,7 @@ export default function POS({ onPrintRequest }: POSProps) {
                             size="icon"
                             className="h-7 w-7"
                             onClick={() =>
-                              updateQuantity(item.productId, item.quantity + 1)
+                              updateQuantity(key, item.quantity + 1)
                             }
                           >
                             <PlusCircle className="h-4 w-4" />
@@ -666,13 +755,14 @@ export default function POS({ onPrintRequest }: POSProps) {
                           variant="ghost"
                           size="icon"
                           className="h-7 w-7 text-destructive/80 hover:text-destructive"
-                          onClick={() => removeFromCart(item.productId)}
+                          onClick={() => removeFromCart(key)}
                         >
                           <XCircle className="h-4 w-4" />
                         </Button>
                         <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground" onClick={() => setNoteProduct(item)}><MessageSquare className="h-4 w-4" /></Button>
                       </div>
-                    ))
+                      );
+                    })
                   ) : (
                     <div className="py-10 text-center text-sm text-muted-foreground">
                       Keranjang Anda kosong.
@@ -880,6 +970,58 @@ export default function POS({ onPrintRequest }: POSProps) {
         </DialogContent>
       </Dialog>
 
+      <Dialog open={!!variantPickerProduct} onOpenChange={(open) => { if (!open) setVariantPickerProduct(null); }}>
+        <DialogContent className="sm:max-w-[425px] max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="font-headline tracking-wider">Pilih Varian</DialogTitle>
+            <DialogDescription>{variantPickerProduct?.name}</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            {(variantPickerProduct?.variants ?? []).map((variant) => {
+              const available = variantPickerProduct ? cartStockLimit(variantPickerProduct, variant.id) : 0;
+              const inCart = cart.find(item => cartLineKey(item.productId, item.variantId ?? null) === cartLineKey(variantPickerProduct!.id, variant.id))?.quantity ?? 0;
+              const resolved = resolveUnitPrice({
+                normalPrice: variant.price,
+                wholesaleTiers: variant.wholesaleTiers,
+                memberPrices: variant.memberPrices,
+                quantity: Math.max(1, inCart + 1),
+                memberTier: selectedCustomer?.memberTier ?? null,
+              });
+              return (
+                <Button
+                  key={variant.id}
+                  variant="outline"
+                  className="h-auto w-full justify-between py-3 text-left"
+                  disabled={available === 0 || inCart >= available}
+                  onClick={() => variantPickerProduct && addToCart(variantPickerProduct, variant)}
+                >
+                  <span>
+                    <span className="block font-semibold">{variant.name}</span>
+                    <span className="block text-xs text-muted-foreground">
+                      {variant.sku || variant.barcode || ''} • stok tersedia {available}{inCart > 0 ? ` • di keranjang ${inCart}` : ''}
+                    </span>
+                    {(variant.wholesaleTiers?.length ?? 0) > 0 && (
+                      <span className="block text-xs text-muted-foreground">
+                        Grosir {variant.wholesaleTiers!.map(t => `≥${t.minQty}: Rp ${t.price.toLocaleString('id-ID')}`).join(', ')}
+                      </span>
+                    )}
+                  </span>
+                  <span className="text-right">
+                    <span className="block font-semibold">Rp {resolved.price.toLocaleString('id-ID')}</span>
+                    {resolved.normalPrice > resolved.price && (
+                      <span className="block text-xs text-muted-foreground line-through">Rp {resolved.normalPrice.toLocaleString('id-ID')}</span>
+                    )}
+                    {priceSourceLabel(resolved.source) && (
+                      <Badge variant="secondary" className="mt-1">{priceSourceLabel(resolved.source)}</Badge>
+                    )}
+                  </span>
+                </Button>
+              );
+            })}
+          </div>
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={isScannerOpen} onOpenChange={setIsScannerOpen}>
         <DialogContent className="sm:max-w-[425px] md:max-w-lg">
           <DialogHeader>
@@ -916,7 +1058,7 @@ export default function POS({ onPrintRequest }: POSProps) {
                 open={!!noteProduct}
                 onOpenChange={() => setNoteProduct(null)}
                 note={noteProduct.notes || ''}
-                onSave={(newNote) => handleNoteSave(noteProduct.productId, newNote)}
+                onSave={(newNote) => handleNoteSave(cartLineKey(noteProduct.productId, noteProduct.variantId ?? null), newNote)}
             />
         )}
     </>

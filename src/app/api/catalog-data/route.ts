@@ -41,14 +41,31 @@ export async function GET(req: NextRequest) {
     const [productsSnapshot, promotionsSnapshot] = await Promise.all([productsPromise, promotionsPromise]);
       
     // Katalog menampilkan stok TERSEDIA (fisik - reservasi pending
-    // aktif) agar pelanggan tidak memesan unit yang sudah ditahan.
+    // aktif) per produk dan per varian agar pelanggan tidak memesan
+    // unit yang sudah ditahan. Harga pokok/supplier tidak pernah
+    // dikirim ke katalog publik.
     const products = productsSnapshot.docs.map(doc => {
-      const data = doc.data();
+      const data = { ...doc.data() };
+      delete data.costPrice;
+      delete data.supplierId;
       const stock = typeof data.stock === 'number' ? data.stock : 0;
       const reserved = typeof data.reservedStock === 'number' ? data.reservedStock : 0;
+      const variants = Array.isArray(data.variants)
+        ? data.variants.map((variant: Record<string, unknown>) => {
+            const variantStock = typeof variant.stock === 'number' ? variant.stock : 0;
+            const variantReserved =
+              typeof variant.reservedStock === 'number' ? variant.reservedStock : 0;
+            return {
+              ...variant,
+              stock: Math.max(0, variantStock - variantReserved),
+              reservedStock: variantReserved,
+            };
+          })
+        : data.variants;
       return {
         id: doc.id,
         ...data,
+        variants,
         stock: Math.max(0, stock - reserved),
         reservedStock: reserved,
       };

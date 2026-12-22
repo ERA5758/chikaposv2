@@ -4,8 +4,19 @@ import { getFirebaseAdmin } from '@/lib/server/firebase-admin';
 import { PendingOrderApiError, requireStoreCaller } from '@/lib/server/pending-orders';
 import { claimState, isActivePendingStatus, paidAmountOf } from '@/lib/pending-order';
 import { defaultFeeSettings, type PendingOrder, type Transaction } from '@/lib/types';
+import {
+  applyStockDeltas,
+  cartLineKey,
+  resolveUnitPrice,
+  sellableUnit,
+  type MemberTier,
+  type StockDelta,
+} from '@/lib/pricing';
 
-// Checkout kasir di server.
+// Checkout kasir di server. Harga baris baru dihitung ulang dari
+// database (grosir/member termurah, tidak ditumpuk); baris pending
+// memakai harga snapshot per produk+varian. Diskon manual kasir
+// diterapkan sekali atas subtotal sesudahnya.
 //
 // Alasan dipindah dari klien: (1) saldo token toko hanya boleh diubah
 // server menurut rules, (2) pelunasan pending order harus atomik
@@ -45,19 +56,32 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Keranjang kosong.' }, { status: 400 });
     }
 
-    // Gabungkan baris produk yang sama.
-    const cartByProduct = new Map<string, { quantity: number; notes: string }>();
+    // Gabungkan baris unit jual yang sama (produk+varian).
+    const cartByLine = new Map<
+      string,
+      { productId: string; variantId: string | null; quantity: number; notes: string }
+    >();
     for (const raw of cart) {
-      const item = raw as { productId?: unknown; quantity?: unknown; notes?: unknown };
+      const item = raw as {
+        productId?: unknown;
+        variantId?: unknown;
+        quantity?: unknown;
+        notes?: unknown;
+      };
       const productId = typeof item?.productId === 'string' ? item.productId.trim() : '';
+      const variantId =
+        typeof item?.variantId === 'string' && item.variantId.trim() ? item.variantId.trim() : null;
       const quantity = item?.quantity;
       if (!productId || typeof quantity !== 'number' || !Number.isInteger(quantity) || quantity < 1) {
         return NextResponse.json({ error: 'Item keranjang tidak sah.' }, { status: 400 });
       }
-      const existing = cartByProduct.get(productId);
+      const key = cartLineKey(productId, variantId);
+      const existing = cartByLine.get(key);
       if (existing) existing.quantity += quantity;
       else
-        cartByProduct.set(productId, {
+        cartByLine.set(key, {
+          productId,
+          variantId,
           quantity,
           notes: typeof item.notes === 'string' ? item.notes.slice(0, 500) : '',
         });
@@ -97,19 +121,22 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      const pendingQtyByProduct = new Map<string, number>();
-      const pendingPriceByProduct = new Map<string, number>();
+      const pendingQtyByLine = new Map<string, number>();
+      const pendingItemByLine = new Map<string, PendingOrder['items'][number]>();
       if (pending) {
         for (const item of pending.items ?? []) {
-          pendingQtyByProduct.set(
-            item.productId,
-            (pendingQtyByProduct.get(item.productId) ?? 0) + item.quantity,
-          );
-          pendingPriceByProduct.set(item.productId, item.price);
+          const key = cartLineKey(item.productId, item.variantId ?? null);
+          pendingQtyByLine.set(key, (pendingQtyByLine.get(key) ?? 0) + item.quantity);
+          pendingItemByLine.set(key, item);
         }
       }
 
-      const productIds = [...new Set([...cartByProduct.keys(), ...pendingQtyByProduct.keys()])];
+      const productIds = [
+        ...new Set([
+          ...[...cartByLine.values()].map((line) => line.productId),
+          ...(pending?.items ?? []).map((item) => item.productId),
+        ]),
+      ];
       const productRefs = productIds.map((id) =>
         db.collection('stores').doc(storeId).collection('products').doc(id),
       );
@@ -119,42 +146,85 @@ export async function POST(req: NextRequest) {
         if (snap.exists) productsById.set(productIds[i], snap.data()!);
       });
 
-      const custId = typeof customerId === 'string' && customerId ? customerId : null;
+      const custId =
+        typeof customerId === 'string' && customerId
+          ? customerId
+          : pending?.customer?.id
+            ? pending.customer.id
+            : null;
       const customerRef = custId
         ? db.collection('stores').doc(storeId).collection('customers').doc(custId)
         : null;
       const customerSnap = customerRef ? await tx.get(customerRef) : null;
       const customerData = customerSnap?.exists ? customerSnap.data()! : null;
 
-      // Harga + stok.
+      // Harga + stok per unit jual. Baris pending memakai harga
+      // snapshot-nya; baris baru grosir/member termurah dari database
+      // (tier member dari dokumen pelanggan terdaftar, bukan klien).
+      const memberTier: MemberTier | null = customerData
+        ? customerData.memberTier === 'Silver' || customerData.memberTier === 'Gold'
+          ? customerData.memberTier
+          : 'Bronze'
+        : null;
       const items: Transaction['items'] = [];
       let subtotal = 0;
-      for (const [productId, { quantity, notes }] of cartByProduct) {
-        const product = productsById.get(productId);
+      for (const [key, line] of cartByLine) {
+        const product = productsById.get(line.productId);
         if (!product) throw new PendingOrderApiError('Ada produk yang tidak ditemukan di toko ini.');
-        const price = pendingPriceByProduct.get(productId) ?? product.price;
-        if (typeof price !== 'number' || !Number.isFinite(price) || price < 0) {
-          throw new PendingOrderApiError(`Harga produk "${product.name}" tidak sah.`);
-        }
-        const stock = typeof product.stock === 'number' ? product.stock : 0;
-        const reserved = typeof product.reservedStock === 'number' ? product.reservedStock : 0;
-        const reservedForThis = pending?.stockReserved
-          ? Math.min(reserved, pendingQtyByProduct.get(productId) ?? 0)
-          : 0;
-        const availableForCart = stock - reserved + reservedForThis;
-        if (quantity > availableForCart) {
+        const unit = sellableUnit(product, line.variantId);
+        if (!unit) {
           throw new PendingOrderApiError(
-            `Stok tidak cukup untuk ${product.name}. Tersedia ${Math.max(0, availableForCart)} (di luar reservasi pesanan lain).`,
+            line.variantId
+              ? `Varian produk "${product.name}" tidak ditemukan. Muat ulang kasir.`
+              : `Produk "${product.name}" punya varian; pilih variannya dulu.`,
+          );
+        }
+        const snapshot = pendingItemByLine.get(key);
+        let price: number;
+        let normalPrice: number;
+        let priceSource: Transaction['items'][number]['priceSource'];
+        if (snapshot) {
+          price = snapshot.price;
+          normalPrice = snapshot.normalPrice ?? snapshot.price;
+          priceSource = 'snapshot';
+        } else {
+          const resolved = resolveUnitPrice({
+            normalPrice: unit.price,
+            wholesaleTiers: unit.wholesaleTiers,
+            memberPrices: unit.memberPrices,
+            quantity: line.quantity,
+            memberTier,
+          });
+          price = resolved.price;
+          normalPrice = resolved.normalPrice;
+          priceSource = resolved.source;
+        }
+        if (typeof price !== 'number' || !Number.isFinite(price) || price < 0) {
+          throw new PendingOrderApiError(`Harga produk "${unit.displayName}" tidak sah.`);
+        }
+        const reservedForThis = pending?.stockReserved
+          ? Math.min(unit.reservedStock, pendingQtyByLine.get(key) ?? 0)
+          : 0;
+        const availableForCart = unit.stock - unit.reservedStock + reservedForThis;
+        if (line.quantity > availableForCart) {
+          throw new PendingOrderApiError(
+            `Stok tidak cukup untuk ${unit.displayName}. Tersedia ${Math.max(0, availableForCart)} (di luar reservasi pesanan lain).`,
           );
         }
         items.push({
-          productId,
-          productName: typeof product.name === 'string' ? product.name : 'Produk',
-          quantity,
+          productId: line.productId,
+          productName: unit.displayName,
+          ...(unit.variantId
+            ? { variantId: unit.variantId, variantName: unit.variantName ?? '' }
+            : {}),
+          ...(unit.sku ? { sku: unit.sku } : {}),
+          quantity: line.quantity,
           price,
-          notes,
+          normalPrice,
+          priceSource,
+          notes: line.notes,
         });
-        subtotal += price * quantity;
+        subtotal += price * line.quantity;
       }
 
       const discountRaw = typeof discountValue === 'number' && Number.isFinite(discountValue) ? discountValue : 0;
@@ -189,23 +259,33 @@ export async function POST(req: NextRequest) {
         throw new PendingOrderApiError('Poin yang ditukar melebihi poin pelanggan.');
       }
 
-      // Tulis: stok fisik turun sejumlah keranjang; reservasi pending
-      // dilepas penuh (termasuk item yang dikurangi kasir).
-      for (const productId of productIds) {
+      // Tulis: stok fisik turun sejumlah keranjang per unit jual;
+      // reservasi pending dilepas penuh (termasuk item yang dikurangi
+      // kasir). Agregat produk disinkronkan dari varian.
+      const deltasByProduct = new Map<string, StockDelta[]>();
+      const addDelta = (productId: string, delta: StockDelta) => {
+        const deltas = deltasByProduct.get(productId) ?? [];
+        deltas.push(delta);
+        deltasByProduct.set(productId, deltas);
+      };
+      for (const line of cartByLine.values()) {
+        addDelta(line.productId, { variantId: line.variantId, stockDelta: -line.quantity });
+      }
+      if (pending?.stockReserved) {
+        for (const item of pending.items ?? []) {
+          addDelta(item.productId, {
+            variantId: item.variantId ?? null,
+            reservedDelta: -item.quantity,
+          });
+        }
+      }
+      for (const [productId, deltas] of deltasByProduct) {
         const product = productsById.get(productId);
         if (!product) continue;
-        const cartQty = cartByProduct.get(productId)?.quantity ?? 0;
-        const reserved = typeof product.reservedStock === 'number' ? product.reservedStock : 0;
-        const release = pending?.stockReserved ? pendingQtyByProduct.get(productId) ?? 0 : 0;
-        const update: Record<string, unknown> = {};
-        if (cartQty > 0) update.stock = FieldValue.increment(-cartQty);
-        if (release > 0) update.reservedStock = Math.max(0, reserved - release);
-        if (Object.keys(update).length) {
-          tx.update(
-            db.collection('stores').doc(storeId).collection('products').doc(productId),
-            update,
-          );
-        }
+        tx.update(
+          db.collection('stores').doc(storeId).collection('products').doc(productId),
+          applyStockDeltas(product, deltas),
+        );
       }
 
       const counter = storeData.transactionCounter ?? 0;

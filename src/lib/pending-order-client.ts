@@ -43,7 +43,8 @@ export async function expirePendingOrdersLazy(storeId: string): Promise<number> 
 export async function createHoldOrder(body: {
   storeId: string;
   customer: { name: string; phone: string; address?: string };
-  cart: { productId: string; quantity: number; notes?: string }[];
+  customerId?: string;
+  cart: { productId: string; variantId?: string; quantity: number; notes?: string }[];
   deliveryMethod: 'Ambil Sendiri' | 'Dikirim Toko';
   notes?: string;
   expiryDays?: number;
@@ -53,4 +54,14 @@ export async function createHoldOrder(body: {
 
 export async function posCheckout(body: unknown) {
   return pendingApi('/api/pos/checkout', body);
+}
+
+/** Mutasi produk lewat API server (varian/harga/stok terverifikasi). */
+export async function productMutation(body: Record<string, unknown>) {
+  return pendingApi('/api/products', body);
+}
+
+/** Refund/batal transaksi lewat API server (stok varian kembali). */
+export async function refundTransaction(storeId: string, transactionId: string) {
+  return pendingApi('/api/pos/refund', { storeId, transactionId });
 }

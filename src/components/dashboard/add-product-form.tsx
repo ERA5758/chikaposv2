@@ -27,14 +27,17 @@ import * as React from 'react';
 import { Loader, ScanBarcode, Upload, Link as LinkIcon } from 'lucide-react';
 import { BarcodeScanner } from './barcode-scanner';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '../ui/dialog';
-import { auth, db, storage } from '@/lib/firebase';
-import { addDoc, collection } from 'firebase/firestore';
+import { auth, storage } from '@/lib/firebase';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { uploadImageToR2, isR2NotConfigured } from '@/lib/upload-image';
 import Image from 'next/image';
 import { Textarea } from '../ui/textarea';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
+import { PricingFields, VariantsEditor, type PricingDraft } from './variant-pricing-editor';
+import type { ProductVariant } from '@/lib/pricing';
+import { productMutation } from '@/lib/pending-order-client';
 
 const FormSchema = z.object({
   name: z.string().min(2, {
@@ -66,6 +69,9 @@ export function AddProductForm({ setDialogOpen, userRole, onProductAdded, active
   const [imagePreview, setImagePreview] = React.useState<string | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const [imageUrl, setImageUrl] = React.useState('');
+  const [useVariants, setUseVariants] = React.useState(false);
+  const [variants, setVariants] = React.useState<ProductVariant[]>([]);
+  const [pricing, setPricing] = React.useState<PricingDraft>({ wholesaleTiers: [], memberPrices: {} });
 
   const isAdmin = userRole === 'admin';
 
@@ -129,6 +135,10 @@ export function AddProductForm({ setDialogOpen, userRole, onProductAdded, active
         toast({ variant: 'destructive', title: 'Gambar Produk Wajib', description: 'Silakan pilih gambar untuk produk.'});
         return;
     }
+    if (useVariants && variants.length === 0) {
+        toast({ variant: 'destructive', title: 'Varian Kosong', description: 'Tambahkan minimal satu varian, atau matikan produk bervarian.'});
+        return;
+    }
     setIsLoading(true);
 
     try {
@@ -153,20 +163,23 @@ export function AddProductForm({ setDialogOpen, userRole, onProductAdded, active
             imageUrl = await getDownloadURL(imageRef);
         }
 
-        await addDoc(collection(db, 'stores', activeStore.id, 'products'), {
+        // Simpan lewat API server: varian/harga/stok divalidasi,
+        // SKU/barcode dicek unik se-toko, agregat disinkronkan.
+        await productMutation({
+            action: 'create',
+            storeId: activeStore.id,
             name: data.name,
             category: data.category,
             description: data.description || '',
+            brand: data.brand,
+            barcode: data.barcode || '',
             price: data.price,
             costPrice: costPrice,
             stock: data.stock,
-            supplierId: '',
             imageUrl: imageUrl,
-            imageHint: '',
-            attributes: { 
-                brand: data.brand,
-                barcode: data.barcode || '',
-            }
+            variants: useVariants ? variants : [],
+            wholesaleTiers: useVariants ? [] : pricing.wholesaleTiers,
+            memberPrices: useVariants ? {} : pricing.memberPrices,
         });
         
         toast({
@@ -344,6 +357,18 @@ export function AddProductForm({ setDialogOpen, userRole, onProductAdded, active
             />
         )}
         
+        <div className="flex items-center justify-between rounded-md border p-3">
+            <div>
+                <Label htmlFor="use-variants">Produk bervarian</Label>
+                <p className="text-xs text-muted-foreground">Ukuran/warna/dll, tiap varian harga &amp; stok sendiri.</p>
+            </div>
+            <Switch id="use-variants" checked={useVariants} onCheckedChange={setUseVariants} />
+        </div>
+
+        {useVariants ? (
+            <VariantsEditor variants={variants} onChange={setVariants} />
+        ) : (
+            <>
         <FormField
             control={form.control}
             name="price"
@@ -371,6 +396,10 @@ export function AddProductForm({ setDialogOpen, userRole, onProductAdded, active
                 </FormItem>
             )}
         />
+
+        <PricingFields value={pricing} onChange={setPricing} />
+            </>
+        )}
 
 
         <Button type="submit" className="w-full" disabled={isLoading}>

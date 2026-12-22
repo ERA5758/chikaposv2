@@ -1,4 +1,5 @@
-
+export type { MemberPrices, MemberTier, PriceSource, ProductVariant, WholesaleTier } from './pricing';
+import type { MemberPrices, PriceSource, ProductVariant, WholesaleTier } from './pricing';
 
 export const productCategories = [
   'Pakaian',
@@ -102,6 +103,15 @@ export type Product = {
     barcode?: string;
     [key: string]: string | number | boolean | null | undefined;
   };
+  // Varian (ukuran/warna/dll) ditanam di dokumen produk; kosong =
+  // produk tanpa varian seperti data lama. Bila ada varian, stock/
+  // reservedStock/price di atas adalah agregat turunan (total stok,
+  // total reservasi, harga varian termurah) yang disinkronkan server.
+  variants?: ProductVariant[];
+  // Harga grosir/member unit jual produk tanpa varian. Untuk produk
+  // bervarian, tier/harga member ada di tiap varian.
+  wholesaleTiers?: WholesaleTier[];
+  memberPrices?: MemberPrices;
 };
 
 export type Customer = {
@@ -152,9 +162,19 @@ export type Transaction = {
 
 export type TransactionItem = {
     productId: string;
+    // productName sudah termasuk nama varian ("Produk — Varian")
+    // agar struk/daftar lama tetap terbaca; variantId/variantName
+    // adalah identitas unit jualnya untuk stok/reservasi.
     productName: string;
+    variantId?: string;
+    variantName?: string;
+    sku?: string;
     quantity: number;
+    // Harga satuan yang dipakai (grosir/member/normal/snapshot).
     price: number;
+    // Harga normal sebelum grosir/member, untuk coret di struk.
+    normalPrice?: number;
+    priceSource?: PriceSource;
     notes?: string;
 }
 

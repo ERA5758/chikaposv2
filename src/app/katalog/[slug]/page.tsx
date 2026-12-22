@@ -34,6 +34,16 @@ import { Textarea } from '@/components/ui/textarea';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Label } from '@/components/ui/label';
 import { QrisPaymentCode } from '@/components/qris-payment-code';
+import {
+    cartLineKey,
+    hasVariants,
+    priceSourceLabel,
+    productAvailableStock,
+    productDisplayPrice,
+    resolveUnitPrice,
+    sellableUnit,
+} from '@/lib/pricing';
+import { Badge } from '@/components/ui/badge';
 
 
 function NoteDialog({ open, onOpenChange, note, onSave }: { open: boolean, onOpenChange: (open: boolean) => void, note: string, onSave: (newNote: string) => void }) {
@@ -56,7 +66,7 @@ function NoteDialog({ open, onOpenChange, note, onSave }: { open: boolean, onOpe
                 <DialogHeader>
                     <DialogTitle>Tambah Catatan</DialogTitle>
                 </DialogHeader>
-                <Textarea 
+                <Textarea
                     value={currentNote}
                     onChange={(e) => setCurrentNote(e.target.value)}
                     placeholder="Contoh: warna hitam ukuran L, bungkus kado, dll."
@@ -82,13 +92,28 @@ function ProductDetailDialog({ product, open, onOpenChange }: { product: Product
                     </div>
                     <DialogTitle className="font-headline tracking-wider text-2xl">{product.name}</DialogTitle>
                     <DialogDescription className="text-primary font-bold text-lg">
-                        Rp {product.price.toLocaleString('id-ID')}
+                        {hasVariants(product) ? 'mulai ' : ''}Rp {productDisplayPrice(product).toLocaleString('id-ID')}
                     </DialogDescription>
                 </DialogHeader>
                 {product.description && (
                     <div className="py-4 text-sm text-muted-foreground">
                         {product.description}
                     </div>
+                )}
+                {hasVariants(product) && (
+                    <div className="space-y-1 pb-4 text-sm">
+                        {(product.variants ?? []).map((variant) => (
+                            <p key={variant.id} className="flex justify-between gap-2">
+                                <span>{variant.name} <span className="text-muted-foreground">(stok {variant.stock})</span></span>
+                                <span className="font-semibold">Rp {variant.price.toLocaleString('id-ID')}</span>
+                            </p>
+                        ))}
+                    </div>
+                )}
+                {!hasVariants(product) && (product.wholesaleTiers?.length ?? 0) > 0 && (
+                    <p className="pb-4 text-sm text-muted-foreground">
+                        Harga grosir: {product.wholesaleTiers!.map(t => `≥${t.minQty} Rp ${t.price.toLocaleString('id-ID')}`).join(', ')}
+                    </p>
                 )}
                 <DialogFooter>
                     <Button onClick={() => onOpenChange(false)}>Tutup</Button>
@@ -121,11 +146,11 @@ function CatalogAIChat({ store, productContext, open, onOpenChange, initialQuest
   const [input, setInput] = React.useState('');
   const [isLoading, setIsLoading] = React.useState(false);
   const scrollAreaRef = React.useRef<HTMLDivElement>(null);
-  
+
   const sendMessage = React.useCallback(async (question: string) => {
     setIsLoading(true);
     setInput('');
-    
+
     // Add user message immediately if it's not the initial, automated question
     if (question !== initialQuestion) {
        setMessages(prev => [...prev, { sender: 'user', text: question }]);
@@ -143,7 +168,7 @@ function CatalogAIChat({ store, productContext, open, onOpenChange, initialQuest
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
         });
-        
+
         if (!response.ok) {
             const errorData = await response.json();
             throw new Error(errorData.error || 'Gagal mendapatkan jawaban dari AI.');
@@ -168,7 +193,7 @@ function CatalogAIChat({ store, productContext, open, onOpenChange, initialQuest
       }
     }
   }, [open, initialQuestion, store.name, productContext.name, sendMessage]);
-  
+
   React.useEffect(() => {
     if (scrollAreaRef.current) {
         setTimeout(() => {
@@ -309,9 +334,9 @@ function OrderStatusCard({ order, onComplete }: { order: PendingOrder, onComplet
                 <div className="space-y-2">
                     <h4 className="font-semibold">Rincian Pesanan:</h4>
                      {order.items.map(item => (
-                        <div key={item.productId} className="flex justify-between items-start text-sm">
+                        <div key={cartLineKey(item.productId, item.variantId ?? null)} className="flex justify-between items-start text-sm">
                             <div>
-                                <p>{item.quantity}x {item.productName}</p>
+                                <p>{item.quantity}x {item.productName}{priceSourceLabel(item.priceSource) ? ` (${priceSourceLabel(item.priceSource)})` : ''}</p>
                                 {item.notes && <p className="text-xs italic text-gray-600 pl-2"> &#x21B3; {item.notes}</p>}
                             </div>
                             <p className="font-mono">Rp {(item.quantity * item.price).toLocaleString('id-ID')}</p>
@@ -440,7 +465,7 @@ export default function CatalogPage() {
     const [promotions, setPromotions] = React.useState<RedemptionOption[]>([]);
     const [error, setError] = React.useState<string | undefined>(undefined);
     const [isLoading, setIsLoading] = React.useState(true);
-    
+
     // --- Product Detail Dialog State ---
     const [selectedProductDetail, setSelectedProductDetail] = React.useState<Product | null>(null);
 
@@ -451,16 +476,17 @@ export default function CatalogPage() {
 
     const [selectedCategory, setSelectedCategory] = React.useState<string | null>(null);
     const [cart, setCart] = React.useState<CartItem[]>([]);
+    const [selectedVariantByProduct, setSelectedVariantByProduct] = React.useState<Record<string, string>>({});
     const [isSubmittingOrder, setIsSubmittingOrder] = React.useState(false);
-    
+
     // --- Note Dialog State ---
     const [noteProduct, setNoteProduct] = React.useState<CartItem | null>(null);
-    
+
     // --- Customer Auth State ---
     const [isAuthDialogOpen, setIsAuthDialogOpen] = React.useState(false);
     const [loggedInCustomer, setLoggedInCustomer] = React.useState<Customer | null>(null);
     const sessionKey = `chika-customer-session-${slug}`;
-    
+
     // --- Order Status State ---
     const [activeOrder, setActiveOrder] = React.useState<(PendingOrder & { statusToken?: string }) | null>(null);
     const activeOrderKey = `chika-active-order-${slug}`;
@@ -562,19 +588,36 @@ export default function CatalogPage() {
             }
         }
         fetchData();
-        
+
     }, [slug]);
-    
+
+    // Harga tampil: grosir/member termurah menurut qty + tier
+    // pelanggan login; server menghitung ulang saat pesanan dibuat
+    // (tier diverifikasi dari dokumen pelanggan, bukan klaim klien).
+    const pricedCart = React.useMemo(() => cart.map((item) => {
+        const product = products.find(p => p.id === item.productId);
+        const unit = product ? sellableUnit(product, item.variantId ?? null) : null;
+        if (!unit) return item;
+        const resolved = resolveUnitPrice({
+            normalPrice: unit.price,
+            wholesaleTiers: unit.wholesaleTiers,
+            memberPrices: unit.memberPrices,
+            quantity: item.quantity,
+            memberTier: loggedInCustomer?.memberTier ?? null,
+        });
+        return { ...item, price: resolved.price, normalPrice: resolved.normalPrice, priceSource: resolved.source };
+    }), [cart, products, loggedInCustomer]);
+
     const {
         cartSubtotal,
         taxAmount,
         serviceFeeAmount,
         totalAmount
     } = React.useMemo(() => {
-        const subtotal = cart.reduce((total, item) => total + item.price * item.quantity, 0);
+        const subtotal = pricedCart.reduce((total, item) => total + item.price * item.quantity, 0);
         const taxRate = store?.financialSettings?.taxPercentage ?? 0;
         const serviceRate = store?.financialSettings?.serviceFeePercentage ?? 0;
-        
+
         const tax = subtotal * (taxRate / 100);
         const service = subtotal * (serviceRate / 100);
         const total = subtotal + tax + service;
@@ -585,7 +628,7 @@ export default function CatalogPage() {
             serviceFeeAmount: service,
             totalAmount: total
         };
-    }, [cart, store]);
+    }, [pricedCart, store]);
 
     const cartItemCount = cart.reduce((total, item) => total + item.quantity, 0);
 
@@ -598,7 +641,7 @@ export default function CatalogPage() {
             description: "Anda berhasil masuk. Sekarang Anda bisa memesan langsung.",
         });
     };
-    
+
     const handleLogout = () => {
         setLoggedInCustomer(null);
         localStorage.removeItem(sessionKey);
@@ -608,58 +651,79 @@ export default function CatalogPage() {
     };
 
 
+    const selectedVariant = (product: Product) => {
+        if (!hasVariants(product)) return undefined;
+        const chosenId = selectedVariantByProduct[product.id];
+        return (
+            (product.variants ?? []).find(v => v.id === chosenId) ??
+            (product.variants ?? []).find(v => v.stock > 0) ??
+            (product.variants ?? [])[0]
+        );
+    };
+
     const addToCart = (product: Product) => {
         // Batas stok di sisi tampilan; server tetap memvalidasi ulang
-        // harga dan stok saat pesanan dibuat.
-        const inCart = cart.find(item => item.productId === product.id)?.quantity ?? 0;
-        if (inCart >= product.stock) {
+        // harga dan stok per varian saat pesanan dibuat.
+        const variant = selectedVariant(product);
+        const unit = sellableUnit(product, variant?.id ?? null);
+        if (!unit) return;
+        const key = cartLineKey(product.id, variant?.id ?? null);
+        const inCart = cart.find(item => cartLineKey(item.productId, item.variantId ?? null) === key)?.quantity ?? 0;
+        if (inCart >= unit.stock) {
             toast({
                 variant: 'destructive',
                 title: 'Stok tidak mencukupi',
-                description: `Stok ${product.name} tersisa ${Math.max(0, product.stock)}.`,
+                description: `Stok ${unit.displayName} tersisa ${Math.max(0, unit.stock)}.`,
             });
             return;
         }
         setCart(currentCart => {
-            const existingItem = currentCart.find(item => item.productId === product.id);
+            const existingItem = currentCart.find(item => cartLineKey(item.productId, item.variantId ?? null) === key);
             if (existingItem) {
                 return currentCart.map(item =>
-                    item.productId === product.id ? { ...item, quantity: item.quantity + 1 } : item
+                    cartLineKey(item.productId, item.variantId ?? null) === key ? { ...item, quantity: item.quantity + 1 } : item
                 );
             }
-            return [...currentCart, { productId: product.id, productName: product.name, price: product.price, quantity: 1, notes: '' }];
+            return [...currentCart, {
+                productId: product.id,
+                productName: unit.displayName,
+                ...(unit.variantId ? { variantId: unit.variantId, variantName: unit.variantName ?? '' } : {}),
+                ...(unit.sku ? { sku: unit.sku } : {}),
+                price: unit.price,
+                normalPrice: unit.price,
+                quantity: 1,
+                notes: '',
+            }];
         });
     };
 
-    const updateQuantity = (productId: string, newQuantity: number) => {
-        const product = products.find(p => p.id === productId);
-        if (product && newQuantity > product.stock) {
+    const updateQuantity = (key: string, newQuantity: number) => {
+        const line = cart.find(item => cartLineKey(item.productId, item.variantId ?? null) === key);
+        const product = line ? products.find(p => p.id === line.productId) : undefined;
+        const unit = product && line ? sellableUnit(product, line.variantId ?? null) : null;
+        if (unit && line && newQuantity > unit.stock) {
             toast({
                 variant: 'destructive',
                 title: 'Stok tidak mencukupi',
-                description: `Stok ${product.name} tersisa ${Math.max(0, product.stock)}.`,
+                description: `Stok ${unit.displayName} tersisa ${Math.max(0, unit.stock)}.`,
             });
-            newQuantity = Math.max(0, product.stock);
-            if (newQuantity === 0) {
-                setCart(currentCart => currentCart.filter(item => item.productId !== productId));
-                return;
-            }
+            newQuantity = Math.max(0, unit.stock);
         }
         if (newQuantity <= 0) {
-            setCart(currentCart => currentCart.filter(item => item.productId !== productId));
+            setCart(currentCart => currentCart.filter(item => cartLineKey(item.productId, item.variantId ?? null) !== key));
         } else {
             setCart(currentCart =>
                 currentCart.map(item =>
-                    item.productId === productId ? { ...item, quantity: newQuantity } : item
+                    cartLineKey(item.productId, item.variantId ?? null) === key ? { ...item, quantity: newQuantity } : item
                 )
             );
         }
     };
-    
-     const handleNoteSave = (productId: string, newNote: string) => {
+
+     const handleNoteSave = (key: string, newNote: string) => {
         setCart(currentCart =>
             currentCart.map(item =>
-                item.productId === productId ? { ...item, notes: newNote } : item
+                cartLineKey(item.productId, item.variantId ?? null) === key ? { ...item, notes: newNote } : item
             )
         );
     };
@@ -676,7 +740,7 @@ export default function CatalogPage() {
 
     const handleCreateOrder = async () => {
         if (!loggedInCustomer || !store || cart.length === 0) return;
-        
+
         if (deliveryMethod === 'Dikirim Toko' && !loggedInCustomer.address) {
             toast({
                 variant: 'destructive',
@@ -695,6 +759,7 @@ export default function CatalogPage() {
                 cart: cart.map(item => ({
                     productId: item.productId,
                     productName: item.productName,
+                    variantId: item.variantId,
                     price: item.price,
                     quantity: item.quantity,
                     notes: item.notes,
@@ -718,7 +783,7 @@ export default function CatalogPage() {
                 throw new Error(errorData.error || 'Gagal membuat pesanan.');
             }
             const result = await response.json();
-            
+
             if (result.success) {
                 const newOrder: PendingOrder & { statusToken?: string } = {
                     id: result.orderId,
@@ -742,7 +807,7 @@ export default function CatalogPage() {
                 setActiveOrder(newOrder);
                 localStorage.setItem(activeOrderKey, JSON.stringify(newOrder));
             }
-            
+
             if (paymentMethod === 'QRIS' && (store.qrisPayload || store.qrisImageUrl)) {
                 setIsQrisDialogOpen(true);
             } else {
@@ -764,10 +829,10 @@ export default function CatalogPage() {
             setIsSubmittingOrder(false);
         }
     };
-    
+
     const handleSaveAddress = async (address: string, lat?: number, lng?: number) => {
         if (!loggedInCustomer || !store) return;
-        
+
         try {
             const response = await fetch('/api/customer-auth', {
                 method: 'PUT',
@@ -805,7 +870,7 @@ export default function CatalogPage() {
         const uniqueCategories = new Set(products.map(p => p.category));
         return ['Semua', ...Array.from(uniqueCategories)];
     }, [products]);
-    
+
     const filteredProducts = React.useMemo(() => {
         if (!selectedCategory || selectedCategory === 'Semua') {
             return groupProducts(products);
@@ -881,14 +946,14 @@ export default function CatalogPage() {
                     </div>
                 </div>
             </header>
-            
+
             <main className="container mx-auto max-w-4xl p-4 md:p-8">
                  {activeOrder ? (
                     <OrderStatusCard order={activeOrder} onComplete={handleCompleteOrder} />
                  ) : (
                     <PromotionSection promotions={promotions} />
                  )}
-                 
+
                 {products.length > 0 && (
                     <div className="mb-8">
                         <ScrollArea className="w-full whitespace-nowrap">
@@ -915,12 +980,23 @@ export default function CatalogPage() {
                                 <h2 className="text-2xl font-bold font-headline mb-6 border-b-2 border-primary pb-2">{category}</h2>
                                 <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
                                     {productsInCategory.map(product => {
-                                        const itemInCart = cart.find(item => item.productId === product.id);
+                                        const variant = selectedVariant(product);
+                                        const unit = sellableUnit(product, variant?.id ?? null);
+                                        const lineKey = cartLineKey(product.id, variant?.id ?? null);
+                                        const itemInCart = cart.find(item => cartLineKey(item.productId, item.variantId ?? null) === lineKey);
+                                        const resolved = unit ? resolveUnitPrice({
+                                            normalPrice: unit.price,
+                                            wholesaleTiers: unit.wholesaleTiers,
+                                            memberPrices: unit.memberPrices,
+                                            quantity: Math.max(1, itemInCart?.quantity ?? 1),
+                                            memberTier: loggedInCustomer?.memberTier ?? null,
+                                        }) : null;
+                                        const totalAvailable = hasVariants(product) ? productAvailableStock(product) : product.stock;
                                         return (
                                         <Card key={product.id} className="overflow-hidden group flex flex-col">
                                             <div className="relative aspect-square cursor-pointer" onClick={() => setSelectedProductDetail(product)}>
                                                 <Image src={product.imageUrl} alt={product.name} fill className="object-cover transition-transform group-hover:scale-105" unoptimized/>
-                                                {product.stock === 0 && (
+                                                {totalAvailable === 0 && (
                                                     <div className="absolute inset-0 bg-black/60 flex items-center justify-center">
                                                       <div className="text-center text-white">
                                                         <PackageX className="mx-auto h-8 w-8" />
@@ -935,8 +1011,36 @@ export default function CatalogPage() {
                                             <CardHeader className="flex-grow p-4">
                                                 <CardTitle className="text-base font-semibold">{product.name}</CardTitle>
                                                 <CardDescription className="text-primary font-semibold text-sm">
-                                                    Rp {product.price.toLocaleString('id-ID')}
+                                                    Rp {(resolved?.price ?? productDisplayPrice(product)).toLocaleString('id-ID')}
+                                                    {resolved && resolved.normalPrice > resolved.price && (
+                                                        <span className="ml-2 text-muted-foreground line-through">Rp {resolved.normalPrice.toLocaleString('id-ID')}</span>
+                                                    )}
                                                 </CardDescription>
+                                                {resolved && priceSourceLabel(resolved.source) && (
+                                                    <Badge variant="secondary" className="mt-1 w-fit">{priceSourceLabel(resolved.source)}</Badge>
+                                                )}
+                                                {unit && unit.wholesaleTiers.length > 0 && (
+                                                    <p className="mt-1 text-xs text-muted-foreground">
+                                                        Grosir {unit.wholesaleTiers.map(t => `≥${t.minQty}: Rp ${t.price.toLocaleString('id-ID')}`).join(', ')}
+                                                    </p>
+                                                )}
+                                                {hasVariants(product) && (
+                                                    <div className="mt-2 flex flex-wrap gap-1">
+                                                        {(product.variants ?? []).map(v => (
+                                                            <Button
+                                                                key={v.id}
+                                                                type="button"
+                                                                size="sm"
+                                                                variant={variant?.id === v.id ? 'default' : 'outline'}
+                                                                className="h-7 px-2 text-xs"
+                                                                disabled={v.stock === 0}
+                                                                onClick={() => setSelectedVariantByProduct(prev => ({ ...prev, [product.id]: v.id }))}
+                                                            >
+                                                                {v.name}{v.stock === 0 ? ' (habis)' : ''}
+                                                            </Button>
+                                                        ))}
+                                                    </div>
+                                                )}
                                             </CardHeader>
                                              <CardFooter className="flex-col items-stretch gap-2 p-4 pt-0">
                                                 {itemInCart?.notes && (
@@ -947,12 +1051,12 @@ export default function CatalogPage() {
                                                 <Button variant="secondary" size="sm" className="w-full" onClick={() => handleAskAI(product)}>
                                                     <Sparkles className="mr-2 h-4 w-4" /> Tanya Chika AI
                                                 </Button>
-                                                {product.stock > 0 ? (
+                                                {(unit?.stock ?? 0) > 0 ? (
                                                     itemInCart ? (
                                                         <div className="flex items-center gap-2 w-full">
-                                                            <Button variant="outline" size="icon" className="h-8 w-8" onClick={() => updateQuantity(product.id, itemInCart.quantity - 1)}><MinusCircle className="h-4 w-4" /></Button>
+                                                            <Button variant="outline" size="icon" className="h-8 w-8" onClick={() => updateQuantity(lineKey, itemInCart.quantity - 1)}><MinusCircle className="h-4 w-4" /></Button>
                                                             <span className="font-bold text-center flex-grow">{itemInCart.quantity}</span>
-                                                            <Button variant="outline" size="icon" className="h-8 w-8" onClick={() => updateQuantity(product.id, itemInCart.quantity + 1)}><PlusCircle className="h-4 w-4" /></Button>
+                                                            <Button variant="outline" size="icon" className="h-8 w-8" onClick={() => updateQuantity(lineKey, itemInCart.quantity + 1)}><PlusCircle className="h-4 w-4" /></Button>
                                                             <Button variant="outline" size="icon" className="h-8 w-8" onClick={() => setNoteProduct(itemInCart)}><MessageSquare className="h-4 w-4" /></Button>
                                                         </div>
                                                     ) : (
@@ -987,7 +1091,7 @@ export default function CatalogPage() {
             </SheetTrigger>
           </div>
         )}
-        
+
         <SheetContent className="flex flex-col">
           <SheetHeader>
             <SheetTitle className="font-headline tracking-wider text-2xl">Pesanan Anda</SheetTitle>
@@ -996,8 +1100,8 @@ export default function CatalogPage() {
                 <>
                 <ScrollArea className="flex-grow my-4 pr-4 -mr-6">
                     <div className="space-y-4">
-                        {cart.map(item => (
-                            <div key={item.productId} className="flex items-start gap-4">
+                        {pricedCart.map(item => (
+                            <div key={cartLineKey(item.productId, item.variantId ?? null)} className="flex items-start gap-4">
                                 <div className="flex-1">
                                     <p className="font-semibold">{item.productName}</p>
                                     {item.notes && (
@@ -1005,12 +1109,20 @@ export default function CatalogPage() {
                                             &quot;{item.notes}&quot;
                                         </p>
                                     )}
-                                    <p className="text-sm text-muted-foreground">Rp {item.price.toLocaleString('id-ID')}</p>
+                                    <p className="text-sm text-muted-foreground">
+                                        Rp {item.price.toLocaleString('id-ID')}
+                                        {(item.normalPrice ?? item.price) > item.price && (
+                                            <span className="ml-2 line-through">Rp {(item.normalPrice ?? 0).toLocaleString('id-ID')}</span>
+                                        )}
+                                        {priceSourceLabel(item.priceSource) && (
+                                            <Badge variant="secondary" className="ml-2">{priceSourceLabel(item.priceSource)}</Badge>
+                                        )}
+                                    </p>
                                 </div>
                                  <div className="flex items-center gap-2">
-                                    <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => updateQuantity(item.productId, item.quantity - 1)}><MinusCircle className="h-4 w-4" /></Button>
+                                    <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => updateQuantity(cartLineKey(item.productId, item.variantId ?? null), item.quantity - 1)}><MinusCircle className="h-4 w-4" /></Button>
                                     <span className="font-bold text-center w-4">{item.quantity}</span>
-                                    <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => updateQuantity(item.productId, item.quantity + 1)}><PlusCircle className="h-4 w-4" /></Button>
+                                    <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => updateQuantity(cartLineKey(item.productId, item.variantId ?? null), item.quantity + 1)}><PlusCircle className="h-4 w-4" /></Button>
                                 </div>
                                 <p className="font-mono text-sm w-20 text-right">Rp {(item.price * item.quantity).toLocaleString('id-ID')}</p>
                                  <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground" onClick={() => setNoteProduct(item)}><MessageSquare className="h-5 w-5" /></Button>
@@ -1129,9 +1241,9 @@ export default function CatalogPage() {
             )}
         </SheetContent>
         </Sheet>
-        
+
         {store && currentProductContext && (
-            <CatalogAIChat 
+            <CatalogAIChat
                 store={store}
                 productContext={currentProductContext}
                 open={isChatOpen}
@@ -1139,14 +1251,14 @@ export default function CatalogPage() {
                 initialQuestion={initialChatQuestion}
             />
         )}
-        
+
         {store && <CustomerAuthDialog
             open={isAuthDialogOpen}
             onOpenChange={setIsAuthDialogOpen}
             storeId={store.id}
             onLoginSuccess={handleLoginSuccess}
         />}
-        
+
         {loggedInCustomer && (
             <AddressDialog
                 open={isAddressDialogOpen}
@@ -1163,10 +1275,10 @@ export default function CatalogPage() {
                 open={!!noteProduct}
                 onOpenChange={() => setNoteProduct(null)}
                 note={noteProduct.notes || ''}
-                onSave={(newNote) => handleNoteSave(noteProduct.productId, newNote)}
+                onSave={(newNote) => handleNoteSave(cartLineKey(noteProduct.productId, noteProduct.variantId ?? null), newNote)}
             />
         )}
-        
+
         {store && (store.qrisPayload || store.qrisImageUrl) && (
             <QrisPaymentDialog
                 open={isQrisDialogOpen}
@@ -1176,7 +1288,7 @@ export default function CatalogPage() {
                 reference={activeOrder?.orderCode}
             />
         )}
-        
+
         <ProductDetailDialog
             product={selectedProductDetail}
             open={!!selectedProductDetail}
