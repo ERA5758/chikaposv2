@@ -51,6 +51,7 @@ import {
 import { expirePendingOrdersLazy, pendingOrderAction } from '@/lib/pending-order-client';
 import { cartLineKey, priceSourceLabel } from '@/lib/pricing';
 import { QrisPaymentCode } from '@/components/qris-payment-code';
+import { CashTenderInput, cashTenderSufficient } from '@/components/dashboard/cash-tender-input';
 
 const statusBadgeClass: Record<string, string> = {
   Baru: 'bg-amber-500/15 text-amber-700 border-amber-500/40',
@@ -138,6 +139,7 @@ function OrderDetailsDialog({
   const [showDp, setShowDp] = React.useState(false);
   const [dpAmount, setDpAmount] = React.useState('');
   const [dpMethod, setDpMethod] = React.useState<'Cash' | 'Card' | 'QRIS' | 'Transfer'>('Cash');
+  const [dpCashReceived, setDpCashReceived] = React.useState('');
   const [showCancel, setShowCancel] = React.useState(false);
   const [cancelReason, setCancelReason] = React.useState('');
 
@@ -194,7 +196,13 @@ function OrderDetailsDialog({
   const handleSaveDp = async () => {
     const amount = Number(dpAmount.replace(/\D/g, ''));
     const result = await runAction(
-      { action: 'down-payment', amount, method: dpMethod },
+      {
+        action: 'down-payment',
+        amount,
+        method: dpMethod,
+        cashReceived:
+          dpMethod === 'Cash' ? Number(dpCashReceived.replace(/\D/g, '')) || 0 : undefined,
+      },
       'DP tercatat',
     );
     if (result) {
@@ -321,6 +329,8 @@ function OrderDetailsDialog({
               <p key={i} className="text-xs text-muted-foreground">
                 DP Rp {dp.amount.toLocaleString('id-ID')} via {dp.method} •{' '}
                 {new Date(dp.at).toLocaleString('id-ID')} • {dp.byName}
+                {dp.cashReceived !== undefined &&
+                  ` • diterima Rp ${dp.cashReceived.toLocaleString('id-ID')}, kembalian Rp ${(dp.changeAmount ?? 0).toLocaleString('id-ID')}`}
               </p>
             ))}
           </div>
@@ -357,7 +367,26 @@ function OrderDetailsDialog({
                   size={200}
                 />
               )}
-              <Button className="w-full" disabled={busy} onClick={handleSaveDp}>
+              {dpMethod === 'Cash' && Number(dpAmount.replace(/\D/g, '')) > 0 && (
+                <CashTenderInput
+                  amountDue={Math.min(Number(dpAmount.replace(/\D/g, '')) || 0, remaining)}
+                  value={dpCashReceived}
+                  onChange={setDpCashReceived}
+                  id="dp-cash-received"
+                />
+              )}
+              <Button
+                className="w-full"
+                disabled={
+                  busy ||
+                  (dpMethod === 'Cash' &&
+                    !cashTenderSufficient(
+                      Math.min(Number(dpAmount.replace(/\D/g, '')) || 0, remaining),
+                      dpCashReceived,
+                    ))
+                }
+                onClick={handleSaveDp}
+              >
                 Simpan DP
               </Button>
             </div>

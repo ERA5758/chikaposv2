@@ -38,6 +38,7 @@ import { useAuth } from '@/contexts/auth-context';
 import { useDashboard } from '@/contexts/dashboard-context';
 import Papa from 'papaparse';
 import { AIConfirmationDialog } from '@/components/dashboard/ai-confirmation-dialog';
+import { LowStockCard } from '@/components/dashboard/low-stock-card';
 
 interface AdminRecommendationInput {
   businessDescription: string;
@@ -407,6 +408,7 @@ export default function AdminOverview() {
 
   return (
     <div className="grid gap-6">
+      <LowStockCard products={products ?? []} />
       {isTrialAvailable && (
         <Card className="border-primary/50 bg-primary/10">
           <CardHeader>

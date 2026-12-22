@@ -52,6 +52,7 @@ const FormSchema = z.object({
   costPrice: z.coerce.number().min(0).optional(),
   brand: z.string().min(2, { message: 'Merek harus minimal 2 karakter.' }),
   stock: z.coerce.number().min(0).optional(),
+  minStock: z.coerce.number().min(0).optional(),
 });
 
 type FormValues = z.infer<typeof FormSchema>;
@@ -92,6 +93,7 @@ export function EditProductForm({ setDialogOpen, userRole, onProductUpdated, act
       category: product.category,
       description: product.description || '',
       stock: product.stock,
+      minStock: product.minStock ?? 0,
     },
   });
 
@@ -179,6 +181,7 @@ export function EditProductForm({ setDialogOpen, userRole, onProductUpdated, act
             price: data.price,
             costPrice: (userRole === 'admin') ? data.costPrice : undefined,
             stock: data.stock,
+            minStock: data.minStock ?? 0,
             imageUrl: imageUrl,
             variants: useVariants ? variants : [],
             wholesaleTiers: useVariants ? [] : pricing.wholesaleTiers,
@@ -393,7 +396,22 @@ export function EditProductForm({ setDialogOpen, userRole, onProductUpdated, act
               )}
           />
 
-          <PricingFields value={pricing} onChange={setPricing} />
+
+        <FormField
+            control={form.control}
+            name="minStock"
+            render={({ field }) => (
+                <FormItem>
+                <FormLabel>Stok Minimum (peringatan menipis, 0 = tidak dipantau)</FormLabel>
+                <FormControl>
+                    <Input type="number" min={0} {...field} />
+                </FormControl>
+                <FormMessage />
+                </FormItem>
+            )}
+        />
+
+        <PricingFields value={pricing} onChange={setPricing} />
             </>
           )}
           

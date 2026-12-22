@@ -63,6 +63,10 @@ import { Tooltip, TooltipContent, TooltipProvider } from '@/components/ui/toolti
 import { OrderReadyDialog } from '@/components/dashboard/order-ready-dialog';
 import { cartLineKey, priceSourceLabel } from '@/lib/pricing';
 import { refundTransaction } from '@/lib/pending-order-client';
+import { ReturnDialog } from '@/components/dashboard/return-dialog';
+import { PayPiutangDialog } from '@/components/dashboard/pay-piutang-dialog';
+import { collection, onSnapshot, query, where } from 'firebase/firestore';
+import { moneyMethodLabel, transactionRemainingAmount, type SaleReturn } from '@/lib/cashier';
 
 type TransactionsProps = {
     onPrintRequest: (transaction: Transaction) => void;
@@ -93,29 +97,26 @@ export function TransactionDetailsDialog({
     const [isActionLoading, setIsActionLoading] = React.useState(false);
     const [transactionToRefund, setTransactionToRefund] = React.useState<Transaction | null>(null);
     const [transactionToPay, setTransactionToPay] = React.useState<Transaction | null>(null);
-    const [paymentMethodForDialog, setPaymentMethodForDialog] = React.useState<'Cash' | 'Card' | 'QRIS'>('Cash');
+    const [isReturnOpen, setIsReturnOpen] = React.useState(false);
+    const [saleReturns, setSaleReturns] = React.useState<SaleReturn[]>([]);
+
+    React.useEffect(() => {
+        if (!open || !activeStore) return;
+        return onSnapshot(
+            query(collection(db, 'stores', activeStore.id, 'returns'), where('transactionId', '==', transaction.id)),
+            (snap) => {
+                const rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as SaleReturn);
+                rows.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+                setSaleReturns(rows);
+            },
+            (error) => console.error('Gagal memuat retur transaksi:', error),
+        );
+    }, [open, activeStore, transaction.id]);
 
     const staff = (users || []).find(u => u.id === transaction.staffId);
     const isRefundable = transaction.status !== 'Dibatalkan';
     const { feeSettings } = dashboardData;
 
-    const handleProcessPayment = async () => {
-        if (!transactionToPay || !activeStore) return;
-        setIsActionLoading(true);
-        try {
-            const transactionRef = doc(db, 'stores', activeStore.id, 'transactions', transactionToPay.id);
-            await updateDoc(transactionRef, { status: 'Selesai Dibayar', paymentMethod: paymentMethodForDialog });
-            toast({ title: "Pembayaran Berhasil", description: `Pembayaran untuk nota #${String(transactionToPay.receiptNumber).padStart(6, '0')} telah diterima.` });
-            refreshData();
-            setTransactionToPay(null);
-            onOpenChange(false);
-        } catch (error) {
-            toast({ variant: "destructive", title: "Gagal Memproses Pembayaran", description: (error as Error).message });
-        } finally {
-            setIsActionLoading(false);
-        }
-    };
-      
     const handleRefund = async () => {
         if (!transactionToRefund || !activeStore) return;
         setIsActionLoading(true);
@@ -217,7 +218,65 @@ export function TransactionDetailsDialog({
                             <p>Poin Ditukar</p>
                             <p>-{transaction.pointsRedeemed} pts</p>
                         </div>
+                        {transaction.cashReceived !== undefined && (
+                            <>
+                                <div className="flex justify-between">
+                                    <p className="text-muted-foreground">Uang Diterima</p>
+                                    <p>Rp {transaction.cashReceived.toLocaleString('id-ID')}</p>
+                                </div>
+                                <div className="flex justify-between">
+                                    <p className="text-muted-foreground">Kembalian</p>
+                                    <p>Rp {(transaction.changeAmount ?? 0).toLocaleString('id-ID')}</p>
+                                </div>
+                            </>
+                        )}
+                        {transaction.paymentMethod === 'Belum Dibayar' && (
+                            <div className="flex justify-between font-semibold text-orange-700">
+                                <p>Sisa Piutang</p>
+                                <p>Rp {transactionRemainingAmount({ totalAmount: transaction.totalAmount, payments: transaction.payments }).toLocaleString('id-ID')}</p>
+                            </div>
+                        )}
+                        {(transaction.payments ?? []).map((payment, i) => (
+                            <p key={i} className="text-xs text-muted-foreground">
+                                Bayar piutang Rp {payment.amount.toLocaleString('id-ID')} via {moneyMethodLabel(payment.method)} · {new Date(payment.at).toLocaleString('id-ID')} · {payment.byName}
+                            </p>
+                        ))}
                    </div>
+                   {saleReturns.length > 0 && (
+                       <>
+                           <Separator />
+                           <div className="space-y-2">
+                               <p className="font-medium">Retur Per Item ({saleReturns.length}x)</p>
+                               {saleReturns.map((saleReturn) => (
+                                   <div key={saleReturn.id} className="rounded-md border p-2.5 text-sm space-y-1">
+                                       <p className="font-medium">
+                                           {saleReturn.mode === 'tukar' ? 'Tukar barang' : 'Uang kembali'} · Rp {saleReturn.returnValue.toLocaleString('id-ID')}
+                                           {saleReturn.mode === 'tukar' && ` → pengganti Rp ${saleReturn.exchangeValue.toLocaleString('id-ID')}`}
+                                       </p>
+                                       {saleReturn.items.map((item, i) => (
+                                           <p key={i} className="text-xs text-muted-foreground">
+                                               {item.quantity}x {item.productName} ({item.condition === 'rusak' ? 'rusak, tidak kembali ke stok' : item.stockRestocked ? 'kembali ke stok' : 'produk sudah tidak ada'})
+                                           </p>
+                                       ))}
+                                       {saleReturn.exchangeItems.map((item, i) => (
+                                           <p key={`x-${i}`} className="text-xs text-muted-foreground">
+                                               Pengganti: {item.quantity}x {item.productName}
+                                           </p>
+                                       ))}
+                                       <p className="text-xs text-muted-foreground">
+                                           {saleReturn.settlement.direction === 'keluar'
+                                               ? `Uang kembali Rp ${saleReturn.settlement.amount.toLocaleString('id-ID')} via ${moneyMethodLabel(saleReturn.settlement.method ?? '')}`
+                                               : saleReturn.settlement.direction === 'masuk'
+                                                 ? `Pelanggan menambah Rp ${saleReturn.settlement.amount.toLocaleString('id-ID')} via ${moneyMethodLabel(saleReturn.settlement.method ?? '')}`
+                                                 : 'Tanpa selisih uang'}
+                                           {' · '}{new Date(saleReturn.createdAt).toLocaleString('id-ID')} · {saleReturn.createdByName}
+                                       </p>
+                                       <p className="text-xs italic text-muted-foreground">Alasan: {saleReturn.reason}</p>
+                                   </div>
+                               ))}
+                           </div>
+                       </>
+                   )}
                 </div>
                  <DialogFooter className="pt-4 border-t">
                     <div className="flex w-full items-center justify-between gap-1">
@@ -246,13 +305,19 @@ export function TransactionDetailsDialog({
                                 <DropdownMenuContent align="end">
                                 <DropdownMenuLabel>Aksi Lainnya</DropdownMenuLabel>
                                 <DropdownMenuItem onClick={() => onPrintRequest(transaction)}><Printer className="mr-2 h-4 w-4"/> Cetak Struk</DropdownMenuItem>
+                                <DropdownMenuItem
+                                  onClick={() => setIsReturnOpen(true)}
+                                  disabled={!isRefundable || transaction.paymentMethod === 'Belum Dibayar' || transaction.fullyReturned}
+                                >
+                                    <Undo2 className="mr-2 h-4 w-4"/> Retur Per Item / Tukar
+                                </DropdownMenuItem>
                                 <DropdownMenuSeparator />
                                 <DropdownMenuItem 
                                   className="text-destructive focus:text-destructive focus:bg-destructive/10"
                                   onClick={() => setTransactionToRefund(transaction)}
                                   disabled={!isRefundable}
                                 >
-                                    <Undo2 className="mr-2 h-4 w-4"/> Pengembalian Dana
+                                    <Undo2 className="mr-2 h-4 w-4"/> Pengembalian Dana (Utuh)
                                 </DropdownMenuItem>
                                 </DropdownMenuContent>
                             </DropdownMenu>
@@ -279,35 +344,19 @@ export function TransactionDetailsDialog({
             </AlertDialogContent>
         </AlertDialog>
 
-        <Dialog open={!!transactionToPay} onOpenChange={() => setTransactionToPay(null)}>
-            <DialogContent>
-                <DialogHeader>
-                    <DialogTitle>Proses Pembayaran</DialogTitle>
-                    <DialogDescription>Pilih metode pembayaran untuk transaksi nota #{String(transactionToPay?.receiptNumber).padStart(6, '0')}.</DialogDescription>
-                </DialogHeader>
-                <div className="py-4 space-y-4">
-                    <div className="text-center">
-                        <p className="text-muted-foreground">Total Tagihan</p>
-                        <p className="text-3xl font-bold">Rp {transactionToPay?.totalAmount.toLocaleString('id-ID')}</p>
-                    </div>
-                    <Select value={paymentMethodForDialog} onValueChange={(value: 'Cash' | 'Card' | 'QRIS') => setPaymentMethodForDialog(value)}>
-                        <SelectTrigger><SelectValue placeholder="Pilih Metode Pembayaran"/></SelectTrigger>
-                        <SelectContent>
-                            <SelectItem value="Cash">Tunai</SelectItem>
-                            <SelectItem value="Card">Kartu</SelectItem>
-                            <SelectItem value="QRIS">QRIS</SelectItem>
-                        </SelectContent>
-                    </Select>
-                </div>
-                <DialogFooter>
-                    <Button variant="ghost" onClick={() => setTransactionToPay(null)}>Batal</Button>
-                    <Button onClick={handleProcessPayment} disabled={isActionLoading}>
-                        {isActionLoading && <Loader className="mr-2 h-4 w-4 animate-spin"/>}
-                        Konfirmasi Pembayaran
-                    </Button>
-                </DialogFooter>
-            </DialogContent>
-        </Dialog>
+        <PayPiutangDialog
+            transaction={transactionToPay}
+            open={!!transactionToPay}
+            onOpenChange={(open) => !open && setTransactionToPay(null)}
+            onDone={() => { refreshData(); onOpenChange(false); }}
+        />
+        <ReturnDialog
+            transaction={transaction}
+            products={dashboardData.products ?? []}
+            open={isReturnOpen}
+            onOpenChange={setIsReturnOpen}
+            onDone={refreshData}
+        />
         </>
     );
 }
@@ -320,7 +369,6 @@ export default function Transactions({ onDetailRequest, onPrintRequest }: Transa
   const [isActionLoading, setIsActionLoading] = React.useState(false);
   const [transactionToPay, setTransactionToPay] = React.useState<Transaction | null>(null);
   const [transactionToComplete, setTransactionToComplete] = React.useState<Transaction | null>(null);
-  const [paymentMethodForDialog, setPaymentMethodForDialog] = React.useState<'Cash' | 'Card' | 'QRIS'>('Cash');
   const { activeStore } = useAuth();
   const { toast } = useToast();
 
@@ -364,22 +412,6 @@ export default function Transactions({ onDetailRequest, onPrintRequest }: Transa
       setCurrentPage(1);
   }, [date, statusFilter]);
 
-  const handleProcessPayment = async () => {
-        if (!transactionToPay || !activeStore) return;
-        setIsActionLoading(true);
-        try {
-            const transactionRef = doc(db, 'stores', activeStore.id, 'transactions', transactionToPay.id);
-            await updateDoc(transactionRef, { status: 'Selesai Dibayar', paymentMethod: paymentMethodForDialog });
-            toast({ title: "Pembayaran Berhasil", description: `Pembayaran untuk nota #${String(transactionToPay.receiptNumber).padStart(6, '0')} telah diterima.` });
-            refreshData();
-            setTransactionToPay(null);
-        } catch (error) {
-            toast({ variant: "destructive", title: "Gagal Memproses Pembayaran", description: (error as Error).message });
-        } finally {
-            setIsActionLoading(false);
-        }
-    };
-      
   const handleCompleteTransaction = async () => {
     if (!transactionToComplete || !activeStore) return;
     setIsActionLoading(true);
@@ -478,7 +510,11 @@ export default function Transactions({ onDetailRequest, onPrintRequest }: Transa
                         </Badge>
                       </div>
                       <div className="mt-2 flex items-center justify-between gap-2">
-                        <span className="truncate text-xs text-muted-foreground">{transaction.paymentMethod}</span>
+                        <span className="truncate text-xs text-muted-foreground">
+                          {transaction.paymentMethod}
+                          {(transaction.returnCount ?? 0) > 0 && ` · retur Rp ${(transaction.returnedAmount ?? 0).toLocaleString('id-ID')}`}
+                          {transaction.paymentMethod === 'Belum Dibayar' && (transaction.paidAmount ?? 0) > 0 && ` · sisa Rp ${transactionRemainingAmount({ totalAmount: transaction.totalAmount, payments: transaction.payments }).toLocaleString('id-ID')}`}
+                        </span>
                         <span className="shrink-0 font-mono font-semibold">
                           Rp {transaction.totalAmount.toLocaleString('id-ID')}
                         </span>
@@ -528,7 +564,15 @@ export default function Transactions({ onDetailRequest, onPrintRequest }: Transa
                     <TableRow key={transaction.id} onClick={() => onDetailRequest(transaction)} className="cursor-pointer">
                         <TableCell className="font-mono hidden md:table-cell">{String(transaction.receiptNumber).padStart(6, '0')}</TableCell>
                         <TableCell className='hidden md:table-cell'>{new Date(transaction.createdAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })}</TableCell>
-                        <TableCell>{transaction.customerName}</TableCell>
+                        <TableCell>
+                          {transaction.customerName}
+                          {(transaction.returnCount ?? 0) > 0 && (
+                            <span className="block text-xs text-muted-foreground">Retur {transaction.returnCount}x · Rp {(transaction.returnedAmount ?? 0).toLocaleString('id-ID')}</span>
+                          )}
+                          {transaction.paymentMethod === 'Belum Dibayar' && (transaction.paidAmount ?? 0) > 0 && (
+                            <span className="block text-xs text-orange-700">Piutang sisa Rp {transactionRemainingAmount({ totalAmount: transaction.totalAmount, payments: transaction.payments }).toLocaleString('id-ID')}</span>
+                          )}
+                        </TableCell>
                         <TableCell className="text-center">
                           <Badge 
                             variant={transaction.status === 'Selesai' || transaction.status === 'Selesai Dibayar' ? 'secondary' : 'default'}
@@ -575,35 +619,12 @@ export default function Transactions({ onDetailRequest, onPrintRequest }: Transa
         </Card>
       </div>
 
-       <Dialog open={!!transactionToPay} onOpenChange={() => setTransactionToPay(null)}>
-            <DialogContent>
-                <DialogHeader>
-                    <DialogTitle>Proses Pembayaran</DialogTitle>
-                    <DialogDescription>Pilih metode pembayaran untuk transaksi nota #{String(transactionToPay?.receiptNumber).padStart(6, '0')}.</DialogDescription>
-                </DialogHeader>
-                <div className="py-4 space-y-4">
-                    <div className="text-center">
-                        <p className="text-muted-foreground">Total Tagihan</p>
-                        <p className="text-3xl font-bold">Rp {transactionToPay?.totalAmount.toLocaleString('id-ID')}</p>
-                    </div>
-                    <Select value={paymentMethodForDialog} onValueChange={(value: 'Cash' | 'Card' | 'QRIS') => setPaymentMethodForDialog(value)}>
-                        <SelectTrigger><SelectValue placeholder="Pilih Metode Pembayaran"/></SelectTrigger>
-                        <SelectContent>
-                            <SelectItem value="Cash">Tunai</SelectItem>
-                            <SelectItem value="Card">Kartu</SelectItem>
-                            <SelectItem value="QRIS">QRIS</SelectItem>
-                        </SelectContent>
-                    </Select>
-                </div>
-                <DialogFooter>
-                    <Button variant="ghost" onClick={() => setTransactionToPay(null)}>Batal</Button>
-                    <Button onClick={handleProcessPayment} disabled={isActionLoading}>
-                        {isActionLoading && <Loader className="mr-2 h-4 w-4 animate-spin"/>}
-                        Konfirmasi Pembayaran
-                    </Button>
-                </DialogFooter>
-            </DialogContent>
-        </Dialog>
+       <PayPiutangDialog
+            transaction={transactionToPay}
+            open={!!transactionToPay}
+            onOpenChange={(open) => !open && setTransactionToPay(null)}
+            onDone={refreshData}
+        />
       
       <AlertDialog open={!!transactionToComplete} onOpenChange={() => setTransactionToComplete(null)}>
         <AlertDialogContent>

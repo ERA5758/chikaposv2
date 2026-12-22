@@ -53,6 +53,8 @@ export type ProductVariant = {
   reservedStock?: number;
   // Harga modal varian ini (rata-rata tertimbang pembelian, server).
   costPrice?: number;
+  // Ambang peringatan stok menipis varian ini; kosong/0 = tidak dipantau.
+  minStock?: number;
   wholesaleTiers?: WholesaleTier[];
   memberPrices?: MemberPrices;
 };
@@ -165,6 +167,7 @@ export type SellableProductLike = {
   memberPrices?: unknown;
   variants?: unknown;
   costPrice?: unknown;
+  minStock?: unknown;
   attributes?: { barcode?: unknown; sku?: unknown } | null;
 };
 
@@ -182,6 +185,7 @@ export type SellableUnit = {
   wholesaleTiers: WholesaleTier[];
   memberPrices: MemberPrices;
   costPrice: number;
+  minStock: number;
 };
 
 export function productVariants(product: SellableProductLike | null | undefined): ProductVariant[] {
@@ -252,6 +256,7 @@ export function sellableUnit(
       wholesaleTiers: cleanTiers(variant.wholesaleTiers),
       memberPrices: cleanMemberPrices(variant.memberPrices),
       costPrice: isFiniteNumber(variant.costPrice) ? variant.costPrice : 0,
+      minStock: stockOf(variant.minStock),
     };
   }
   if (variantId) return null;
@@ -270,6 +275,7 @@ export function sellableUnit(
     wholesaleTiers: cleanTiers(product.wholesaleTiers),
     memberPrices: cleanMemberPrices(product.memberPrices),
     costPrice: isFiniteNumber(product.costPrice) ? product.costPrice : 0,
+    minStock: stockOf(product.minStock),
   };
 }
 
@@ -503,6 +509,9 @@ export function validateVariants(raw: unknown): VariantsResult {
     if (v.costPrice !== undefined && v.costPrice !== null && v.costPrice !== '' && !isValidRupiah(v.costPrice)) {
       return { ok: false, error: `Harga modal varian "${name}" harus bilangan bulat ≥ 0.` };
     }
+    if (v.minStock !== undefined && v.minStock !== null && v.minStock !== '' && !isValidRupiah(v.minStock)) {
+      return { ok: false, error: `Stok minimum varian "${name}" harus bilangan bulat ≥ 0.` };
+    }
     const pricing = validatePricingConfig(v.wholesaleTiers, v.memberPrices, `varian "${name}"`);
     if (!pricing.ok) return pricing;
     variants.push({
@@ -514,6 +523,7 @@ export function validateVariants(raw: unknown): VariantsResult {
       stock: v.stock,
       reservedStock: 0,
       ...(isValidRupiah(v.costPrice) ? { costPrice: v.costPrice } : {}),
+      ...(isValidRupiah(v.minStock) ? { minStock: v.minStock } : {}),
       wholesaleTiers: pricing.wholesaleTiers,
       memberPrices: pricing.memberPrices,
     });

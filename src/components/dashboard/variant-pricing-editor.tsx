@@ -227,6 +227,12 @@ export function VariantsEditor({
               onChange={(v) => setVariant(index, { stock: v ?? 0 })}
             />
             <NumberInput
+              label="Stok minimum (peringatan menipis)"
+              value={variant.minStock}
+              placeholder="0 = tidak dipantau"
+              onChange={(v) => setVariant(index, { minStock: v ?? 0 })}
+            />
+            <NumberInput
               label="Harga modal (Rp, admin)"
               value={variant.costPrice}
               placeholder="Terisi otomatis dari pembelian"

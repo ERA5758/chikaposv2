@@ -48,6 +48,7 @@ import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/contexts/auth-context';
 import { useDashboard } from '@/contexts/dashboard-context';
 import { AIConfirmationDialog } from '@/components/dashboard/ai-confirmation-dialog';
+import { LowStockCard } from '@/components/dashboard/low-stock-card';
 
 interface BirthdayFollowUpInput {
   storeId: string;
@@ -188,7 +189,7 @@ function BirthdayFollowUpDialog({ customer, open, onOpenChange }: { customer: Cu
 export default function Overview() {
   const { currentUser, activeStore } = useAuth();
   const { dashboardData } = useDashboard();
-  const { transactions, users, customers } = dashboardData || {};
+  const { transactions, users, customers, products } = dashboardData || {};
   const [selectedCustomer, setSelectedCustomer] = React.useState<Customer | null>(null);
   
   const storeId = activeStore?.id;
@@ -277,6 +278,7 @@ export default function Overview() {
 
   return (
     <div className="grid gap-6">
+      <LowStockCard products={products ?? []} />
       <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">

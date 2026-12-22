@@ -1,5 +1,18 @@
 export type { MemberPrices, MemberTier, PriceSource, ProductVariant, WholesaleTier } from './pricing';
 export type {
+  CashierShift,
+  CashMovement,
+  CashMovementKind,
+  ExchangeItem,
+  MoneyMethod,
+  ReturnCondition,
+  ReturnItem,
+  ReturnSettlement,
+  SaleReturn,
+  ShiftTotals,
+  TransactionPayment,
+} from './cashier';
+export type {
   OpnameItem,
   Purchase,
   PurchaseItem,
@@ -10,6 +23,7 @@ export type {
   Supplier,
 } from './stock';
 import type { MemberPrices, PriceSource, ProductVariant, WholesaleTier } from './pricing';
+import type { MoneyMethod, TransactionPayment } from './cashier';
 
 export const productCategories = [
   'Pakaian',
@@ -81,6 +95,10 @@ export type Store = {
   qrisMerchantName?: string;
   // Tenggat ambil pending order (hari); kosong = default 3 hari.
   pendingOrderExpiryDays?: number;
+  // Kebijakan shift kasir: requireShift mati (default/toko lama) =
+  // transaksi jalan tanpa shift tetapi terikat bila shift terbuka;
+  // menyala = uang kasir wajib shift terbuka. Diatur admin.
+  shiftSettings?: { requireShift: boolean };
 };
 
 export type UserRole = 'admin' | 'cashier' | 'superadmin';
@@ -122,6 +140,9 @@ export type Product = {
   // bervarian, tier/harga member ada di tiap varian.
   wholesaleTiers?: WholesaleTier[];
   memberPrices?: MemberPrices;
+  // Ambang peringatan stok menipis produk tanpa varian; 0/kosong =
+  // tidak dipantau. Produk bervarian memakai minStock tiap varian.
+  minStock?: number;
 };
 
 export type Customer = {
@@ -153,7 +174,7 @@ export type Transaction = {
   taxAmount: number;
   serviceFeeAmount: number;
   totalAmount: number; // subtotal - discountAmount
-  paymentMethod: 'Cash' | 'Card' | 'QRIS' | 'Belum Dibayar';
+  paymentMethod: 'Cash' | 'Card' | 'QRIS' | 'Transfer' | 'Belum Dibayar';
   pointsEarned: number;
   pointsRedeemed: number;
   items: TransactionItem[];
@@ -165,6 +186,22 @@ export type Transaction = {
   pendingOrderCode?: string;
   downPaymentAmount?: number;
   settlementAmount?: number;
+  // Uang diterima + kembalian pembayaran tunai (pelunasan pending:
+  // terhadap sisa bayar, bukan total penuh).
+  cashReceived?: number;
+  changeAmount?: number;
+  // Shift kasir yang menerima uang transaksi ini (bila terbuka).
+  shiftId?: string;
+  staffName?: string;
+  // Piutang pelanggan (paymentMethod 'Belum Dibayar'): pembayaran
+  // sebagian tercatat; lunas bila paidAmount mencapai totalAmount.
+  payments?: TransactionPayment[];
+  paidAmount?: number;
+  // Ringkasan retur per item (dokumen lengkap di koleksi returns).
+  returnedAmount?: number;
+  returnCount?: number;
+  lastReturnAt?: string;
+  fullyReturned?: boolean;
   tableId?: string; // Optional table reference
   status: TransactionStatus;
   generatedFollowUpText?: string;
@@ -226,6 +263,9 @@ export type PendingDownPayment = {
   at: string; // ISO 8601
   byUid: string;
   byName: string;
+  shiftId?: string;
+  cashReceived?: number;
+  changeAmount?: number;
 };
 
 export type PendingOrder = {

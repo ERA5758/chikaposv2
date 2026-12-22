@@ -111,6 +111,34 @@ export function Receipt({ transaction, users }: ReceiptProps) {
             <span>TOTAL</span>
             <span>Rp {transaction.totalAmount.toLocaleString('id-ID')}</span>
          </div>
+         <div className="flex justify-between font-normal">
+            <span>Bayar ({transaction.paymentMethod === 'Cash' ? 'Tunai' : transaction.paymentMethod})</span>
+            <span>Rp {(transaction.settlementAmount ?? transaction.totalAmount).toLocaleString('id-ID')}</span>
+         </div>
+         {(transaction.downPaymentAmount ?? 0) > 0 && (
+           <div className="flex justify-between font-normal">
+              <span>Sudah DP sebelumnya</span>
+              <span>Rp {(transaction.downPaymentAmount ?? 0).toLocaleString('id-ID')}</span>
+           </div>
+         )}
+         {transaction.cashReceived !== undefined && (
+           <>
+             <div className="flex justify-between font-normal">
+                <span>Uang diterima</span>
+                <span>Rp {transaction.cashReceived.toLocaleString('id-ID')}</span>
+             </div>
+             <div className="flex justify-between">
+                <span>Kembalian</span>
+                <span>Rp {(transaction.changeAmount ?? 0).toLocaleString('id-ID')}</span>
+             </div>
+           </>
+         )}
+         {(transaction.returnCount ?? 0) > 0 && (
+           <div className="flex justify-between font-normal">
+              <span>Retur ({transaction.returnCount}x)</span>
+              <span>-Rp {(transaction.returnedAmount ?? 0).toLocaleString('id-ID')}</span>
+           </div>
+         )}
        </div>
         <div className="border-t border-dashed border-black" />
          <div className="text-center mt-4 space-y-2">

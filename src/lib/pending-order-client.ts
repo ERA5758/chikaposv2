@@ -30,6 +30,7 @@ export async function pendingOrderAction(
     reason?: string;
     amount?: number;
     method?: string;
+    cashReceived?: number;
   },
 ): Promise<{ order: PendingOrder; whatsappSent: boolean }> {
   return pendingApi(`/api/pending-orders/${orderId}/action`, body);
@@ -79,4 +80,19 @@ export async function supplierMutation(body: Record<string, unknown>) {
 /** Pembelian + pembayaran hutang supplier lewat API server. */
 export async function purchaseMutation(body: Record<string, unknown>) {
   return pendingApi('/api/purchases', body);
+}
+
+/** Shift kasir lewat API server (buka/tutup/tutup paksa/pengaturan). */
+export async function shiftMutation(body: Record<string, unknown>) {
+  return pendingApi('/api/pos/shifts', body);
+}
+
+/** Retur per item / tukar barang lewat API server. */
+export async function returnMutation(body: Record<string, unknown>) {
+  return pendingApi('/api/pos/returns', body);
+}
+
+/** Pembayaran piutang pelanggan (boleh sebagian) lewat API server. */
+export async function payTransaction(body: Record<string, unknown>) {
+  return pendingApi('/api/pos/pay-transaction', body);
 }

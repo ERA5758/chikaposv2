@@ -15,7 +15,9 @@ rules_version = '2';
 //   stores/{storeId}/{products,customers,transactions,
 //                     redemptionOptions,challengePeriods,
 //                     appliedStrategies,topUpRequests}
-//   stores/{storeId}/{stockLedger,stockOpnames,suppliers,purchases}
+//   stores/{storeId}/{stockLedger,stockOpnames,suppliers,purchases,
+//                     returns,cashierShifts,cashMovements,
+//                     cashierShiftState}
 //                     retail: baca anggota toko, tulis hanya server
 //   pendingOrders/{id}          storeId (retail: dibuat API katalog,
 //                               Admin SDK; F&B: alur dapur dari klien)
@@ -157,6 +159,26 @@ service cloud.firestore {
         allow read: if isSuperAdmin() || isStoreMember(storeId);
         allow write: if false;
       }
+      // Retur per item, shift kasir, buku kas, dan pointer shift
+      // terbuka retail: anggota toko boleh membaca (riwayat retur,
+      // laporan shift), tulis hanya API server agar uang/stok/poin/
+      // token selalu transaksional dan anti dobel.
+      match /returns/{documentId} {
+        allow read: if isSuperAdmin() || isStoreMember(storeId);
+        allow write: if false;
+      }
+      match /cashierShifts/{documentId} {
+        allow read: if isSuperAdmin() || isStoreMember(storeId);
+        allow write: if false;
+      }
+      match /cashMovements/{documentId} {
+        allow read: if isSuperAdmin() || isStoreMember(storeId);
+        allow write: if false;
+      }
+      match /cashierShiftState/{documentId} {
+        allow read: if isSuperAdmin() || isStoreMember(storeId);
+        allow write: if false;
+      }
 
       match /{subcollection}/{documentId} {
         allow read, write: if subcollection != 'tokenAdjustments' &&
@@ -165,6 +187,10 @@ service cloud.firestore {
           subcollection != 'stockOpnames' &&
           subcollection != 'suppliers' &&
           subcollection != 'purchases' &&
+          subcollection != 'returns' &&
+          subcollection != 'cashierShifts' &&
+          subcollection != 'cashMovements' &&
+          subcollection != 'cashierShiftState' &&
           (isSuperAdmin() || isStoreMember(storeId));
       }
     }

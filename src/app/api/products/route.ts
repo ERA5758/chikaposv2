@@ -278,8 +278,19 @@ export async function POST(req: NextRequest) {
         }
       }
 
+      // Stok minimum peringatan menipis (produk tanpa varian;
+      // bervarian memakai minStock tiap varian). Tidak dikirim =
+      // pertahankan nilai tersimpan.
+      const minStock = hasVariantList
+        ? 0
+        : isIntAtLeast(payload.minStock, 0)
+          ? payload.minStock
+          : typeof existing.minStock === 'number'
+            ? existing.minStock
+            : 0;
       const doc: Record<string, unknown> = {
         name,
+        minStock,
         category,
         description,
         price: finalPrice,

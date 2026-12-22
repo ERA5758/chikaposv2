@@ -31,14 +31,11 @@ import {
 import type { PendingOrder } from '@/lib/types';
 import { applyStockDeltas, type MemberTier, type StockDelta } from '@/lib/pricing';
 import { recordStockLedger, type StockActor } from '@/lib/server/stock-ledger';
+import { recordCashMovements, resolveShiftForMoneyInTx, type OpenShift } from '@/lib/server/shift';
+import { validateCashTender } from '@/lib/cashier';
 
-export class PendingOrderApiError extends Error {
-  status: number;
-  constructor(message: string, status = 400) {
-    super(message);
-    this.status = status;
-  }
-}
+export { PendingOrderApiError } from '@/lib/server/api-error';
+import { PendingOrderApiError } from '@/lib/server/api-error';
 
 export type StoreCaller = {
   uid: string;
@@ -351,6 +348,8 @@ export type PendingActionInput = {
   reason?: string;
   amount?: number;
   method?: string;
+  /** Uang diterima DP tunai (kembalian dihitung server). */
+  cashReceived?: number;
 };
 
 /**
@@ -385,6 +384,11 @@ export async function applyPendingAction(
 
     const history = Array.isArray(order.statusHistory) ? [...order.statusHistory] : [];
     const patch: Record<string, unknown> = { updatedAt: now.toISOString() };
+    let dpMovement: {
+      shift: OpenShift | null;
+      amount: number;
+      method: 'Cash' | 'Card' | 'QRIS' | 'Transfer';
+    } | null = null;
 
     if (input.action === 'claim') {
       if (!isActivePendingStatus(order.status)) {
@@ -449,6 +453,23 @@ export async function applyPendingAction(
       }
       const check = validateDownPayment(order, input.amount);
       if (!check.ok) throw new PendingOrderApiError(check.error);
+      // DP adalah uang kasir: terikat shift terbuka (wajib bila
+      // toko menyalakan requireShift) + buku kas; DP tunai mencatat
+      // uang diterima dan kembalian.
+      const storeSnap = await tx.get(db.collection('stores').doc(order.storeId));
+      const shift: OpenShift | null = await resolveShiftForMoneyInTx(tx, db, {
+        storeId: order.storeId,
+        caller,
+        storeData: storeSnap.data() ?? {},
+      });
+      let cashReceived: number | undefined;
+      let changeAmount: number | undefined;
+      if (method === 'Cash') {
+        const tender = validateCashTender(check.amount, input.cashReceived);
+        if (!tender.ok) throw new PendingOrderApiError(tender.error);
+        cashReceived = tender.cashReceived;
+        changeAmount = tender.changeAmount;
+      }
       const downPayments = [
         ...(Array.isArray(order.downPayments) ? order.downPayments : []),
         {
@@ -457,15 +478,37 @@ export async function applyPendingAction(
           at: now.toISOString(),
           byUid: caller.uid,
           byName: caller.name,
+          ...(shift ? { shiftId: shift.id } : {}),
+          ...(cashReceived !== undefined ? { cashReceived, changeAmount } : {}),
         },
       ];
       patch.downPayments = downPayments;
       patch.paidAmount = paidAmountOf({ downPayments });
+      // Ditulis sesudah patch pesanan di akhir transaksi.
+      dpMovement = { shift, amount: check.amount, method };
     } else {
       throw new PendingOrderApiError('Aksi tidak dikenal.');
     }
 
     tx.update(orderRef, patch);
+    if (dpMovement) {
+      recordCashMovements(tx, db, {
+        storeId: order.storeId,
+        caller,
+        shift: dpMovement.shift,
+        movements: [
+          {
+            kind: 'dp-pending',
+            method: dpMovement.method,
+            amount: dpMovement.amount,
+            refType: 'pendingOrder',
+            refId: order.id,
+            note: `DP ${order.orderCode ?? 'pending order'}`,
+          },
+        ],
+        at: now,
+      });
+    }
     return { ...order, ...patch } as PendingOrder;
   });
 

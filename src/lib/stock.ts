@@ -26,6 +26,8 @@ export type StockSource =
   | 'penjualan'
   | 'pelunasan-pending'
   | 'refund'
+  | 'retur'
+  | 'tukar-barang'
   | 'pembelian'
   | 'opname'
   | 'penyesuaian-manual'
@@ -39,6 +41,8 @@ export const STOCK_SOURCE_LABELS: Record<StockSource, string> = {
   penjualan: 'Penjualan kasir',
   'pelunasan-pending': 'Pelunasan pending',
   refund: 'Refund/batal transaksi',
+  retur: 'Retur per item',
+  'tukar-barang': 'Tukar barang (pengganti keluar)',
   pembelian: 'Pembelian (terima barang)',
   opname: 'Stok opname',
   'penyesuaian-manual': 'Penyesuaian manual',

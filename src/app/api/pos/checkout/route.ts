@@ -5,6 +5,8 @@ import { PendingOrderApiError, requireStoreCaller } from '@/lib/server/pending-o
 import { claimState, isActivePendingStatus, paidAmountOf } from '@/lib/pending-order';
 import { defaultFeeSettings, type PendingOrder, type Transaction } from '@/lib/types';
 import { recordStockLedger, type StockLedgerGroup } from '@/lib/server/stock-ledger';
+import { recordCashMovements, resolveShiftForMoneyInTx } from '@/lib/server/shift';
+import { validateCashTender } from '@/lib/cashier';
 import {
   applyStockDeltas,
   cartLineKey,
@@ -44,6 +46,7 @@ export async function POST(req: NextRequest) {
       pointsToRedeem,
       paymentMethod,
       pendingOrderId,
+      cashReceived,
     } = payload as Record<string, unknown>;
 
     if (typeof storeId !== 'string' || !storeId.trim()) {
@@ -94,6 +97,10 @@ export async function POST(req: NextRequest) {
       const storeSnap = await tx.get(storeRef);
       if (!storeSnap.exists) throw new PendingOrderApiError('Toko tidak ditemukan.', 404);
       const storeData = storeSnap.data() ?? {};
+
+      // Shift kasir: terikat bila terbuka; wajib bila toko
+      // menyalakan shiftSettings.requireShift.
+      const shift = await resolveShiftForMoneyInTx(tx, db, { storeId, caller, storeData });
 
       const feeSnap = await tx.get(db.collection('appSettings').doc('transactionFees'));
       const feeSettings = { ...defaultFeeSettings, ...(feeSnap.data() ?? {}) };
@@ -239,6 +246,21 @@ export async function POST(req: NextRequest) {
       const serviceFeeAmount = Math.round(afterDiscount * (serviceRate / 100));
       const totalAmount = Math.max(0, afterDiscount + taxAmount + serviceFeeAmount);
 
+      // Uang diterima + kembalian tunai: terhadap sisa bayar saat
+      // pelunasan pending (DP sudah diterima sebelumnya), terhadap
+      // total penuh pada penjualan biasa.
+      const downPaymentAmount = pending ? paidAmountOf(pending) : 0;
+      const settlementAmount = Math.max(0, totalAmount - downPaymentAmount);
+      const amountDueNow = pending ? settlementAmount : totalAmount;
+      let tenderCashReceived: number | undefined;
+      let tenderChangeAmount: number | undefined;
+      if (paymentMethod === 'Cash') {
+        const tender = validateCashTender(amountDueNow, cashReceived);
+        if (!tender.ok) throw new PendingOrderApiError(tender.error);
+        tenderCashReceived = tender.cashReceived;
+        tenderChangeAmount = tender.changeAmount;
+      }
+
       // Biaya token platform, sekali dari total penuh.
       const feeFromPercentage = totalAmount * feeSettings.feePercentage;
       const transactionFee =
@@ -380,9 +402,6 @@ export async function POST(req: NextRequest) {
         });
       }
 
-      const downPaymentAmount = pending ? paidAmountOf(pending) : 0;
-      const settlementAmount = Math.max(0, totalAmount - downPaymentAmount);
-
       const transactionData: Transaction = {
         id: txRef.id,
         receiptNumber: counter + 1,
@@ -394,6 +413,11 @@ export async function POST(req: NextRequest) {
           (typeof customerName === 'string' && customerName.slice(0, 100)) ||
           'Guest',
         staffId: caller.uid,
+        staffName: caller.name,
+        ...(shift ? { shiftId: shift.id } : {}),
+        ...(tenderCashReceived !== undefined
+          ? { cashReceived: tenderCashReceived, changeAmount: tenderChangeAmount }
+          : {}),
         createdAt: now.toISOString(),
         subtotal,
         discountAmount,
@@ -436,6 +460,25 @@ export async function POST(req: NextRequest) {
           updatedAt: now.toISOString(),
         });
       }
+
+      recordCashMovements(tx, db, {
+        storeId,
+        caller,
+        shift,
+        movements: [
+          {
+            kind: pending ? 'pelunasan-pending' : 'penjualan',
+            method: paymentMethod,
+            amount: amountDueNow,
+            refType: 'transaction',
+            refId: txRef.id,
+            note: pending
+              ? `Pelunasan ${pending.orderCode ?? 'pending order'} nota #${counter + 1}`
+              : `Penjualan kasir nota #${counter + 1}`,
+          },
+        ],
+        at: now,
+      });
 
       return transactionData;
     });

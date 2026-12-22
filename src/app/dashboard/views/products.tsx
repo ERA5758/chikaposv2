@@ -65,6 +65,7 @@ import { DescriptionGeneratorOutput } from '@/ai/flows/description-generator';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { productMutation } from '@/lib/pending-order-client';
 import { hasVariants, productAvailableStock, productDisplayPrice } from '@/lib/pricing';
+import { lowStockUnits } from '@/lib/cashier';
 
 function StockInput({ product, onStockChange, isUpdating }: { product: Product; onStockChange: (productId: string, newStock: number) => void; isUpdating: boolean; }) {
   const [currentStock, setCurrentStock] = React.useState(product.stock);
@@ -150,6 +151,7 @@ function ProductDetailsDialog({
               <> (direservasi pending order: {product.reservedStock}, tersedia: {Math.max(0, product.stock - (product.reservedStock ?? 0))})</>
             )}
           </p>
+          {(product.minStock ?? 0) > 0 && <p><strong>Stok minimum:</strong> {product.minStock}</p>}
           {userRole === 'admin' && <p><strong>Harga Pokok:</strong> Rp {product.costPrice.toLocaleString('id-ID')}</p>}
           <p><strong>Harga Jual:</strong> {hasVariants(product) ? `mulai Rp ${productDisplayPrice(product).toLocaleString('id-ID')}` : `Rp ${product.price.toLocaleString('id-ID')}`}</p>
           {hasVariants(product) && (
@@ -161,6 +163,7 @@ function ProductDetailsDialog({
                   {variant.sku ? ` (${variant.sku})` : ''} — Rp {variant.price.toLocaleString('id-ID')},
                   stok {variant.stock}
                   {(variant.reservedStock ?? 0) > 0 ? ` (direservasi ${variant.reservedStock})` : ''}
+                  {(variant.minStock ?? 0) > 0 ? `, stok minimum ${variant.minStock}` : ''}
                   {(variant.wholesaleTiers?.length ?? 0) > 0
                     ? `, grosir ${variant.wholesaleTiers!.map((t) => `≥${t.minQty}: Rp ${t.price.toLocaleString('id-ID')}`).join(', ')}`
                     : ''}
@@ -464,6 +467,9 @@ export default function Products() {
                       {product.name}
                       {hasVariants(product) && (
                         <Badge variant="secondary" className="ml-2">{product.variants!.length} varian</Badge>
+                      )}
+                      {lowStockUnits([product]).length > 0 && (
+                        <Badge variant="destructive" className="ml-2">Stok menipis</Badge>
                       )}
                     </TableCell>
                     <TableCell className="hidden md:table-cell">

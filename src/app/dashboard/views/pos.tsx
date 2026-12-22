@@ -85,6 +85,12 @@ import { useSearchParams, useRouter } from 'next/navigation';
 import { Switch } from '@/components/ui/switch';
 import type { PointEarningSettings } from '@/lib/types';
 import { Textarea } from '@/components/ui/textarea';
+import { collection, onSnapshot, query, where } from 'firebase/firestore';
+import { db } from '@/lib/firebase';
+import type { CashierShift } from '@/lib/types';
+import { CashTenderInput, cashTenderSufficient } from '@/components/dashboard/cash-tender-input';
+import { lowStockUnits } from '@/lib/cashier';
+import { AlertTriangle, Clock } from 'lucide-react';
 
 
 type POSProps = {
@@ -157,6 +163,26 @@ export default function POS({ onPrintRequest }: POSProps) {
   const [holdNotes, setHoldNotes] = React.useState('');
   const [holdExpiryDays, setHoldExpiryDays] = React.useState('3');
   const [isHolding, setIsHolding] = React.useState(false);
+  const [cashReceived, setCashReceived] = React.useState('');
+  const [myOpenShift, setMyOpenShift] = React.useState<CashierShift | null>(null);
+
+  // Shift terbuka kasir ini (untuk banner + kepastian ikatan uang).
+  React.useEffect(() => {
+    if (!activeStore || !currentUser) return;
+    return onSnapshot(
+      query(
+        collection(db, 'stores', activeStore.id, 'cashierShifts'),
+        where('cashierUid', '==', currentUser.id),
+      ),
+      (snap) => {
+        const open = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }) as CashierShift)
+          .find((shift) => shift.status === 'terbuka');
+        setMyOpenShift(open ?? null);
+      },
+      (error) => console.error('Gagal memuat shift kasir:', error),
+    );
+  }, [activeStore, currentUser]);
 
   // This ref helps us track if we've already loaded a pending order
   const processedPendingOrderId = React.useRef<string | null>(null);
@@ -399,6 +425,12 @@ export default function POS({ onPrintRequest }: POSProps) {
     ? Math.floor(totalAmount / pointSettings.rpPerPoint)
     : 0;
 
+  // Yang dibayar sekarang: sisa pelunasan pending atau total penuh.
+  const amountDueNow = Math.round(
+    activePendingOrder ? Math.max(0, totalAmount - pendingPaidAmount) : totalAmount,
+  );
+  const lowStock = React.useMemo(() => lowStockUnits(products || []), [products]);
+
   const transactionFee = React.useMemo(() => {
     if (!feeSettings) return 0;
 
@@ -470,6 +502,8 @@ export default function POS({ onPrintRequest }: POSProps) {
         pointsToRedeem,
         paymentMethod,
         pendingOrderId: pendingOrderIdParam ?? undefined,
+        cashReceived:
+          paymentMethod === 'Cash' ? Number(cashReceived.replace(/\D/g, '')) || 0 : undefined,
       });
       const finalTransactionData = result.transaction as Transaction;
       toast({
@@ -483,6 +517,7 @@ export default function POS({ onPrintRequest }: POSProps) {
       setCart([]);
       setDiscountValue(0);
       setPointsToRedeem(0);
+      setCashReceived('');
       setSelectedCustomer(undefined);
       processedPendingOrderId.current = null;
       refreshData();
@@ -605,6 +640,11 @@ export default function POS({ onPrintRequest }: POSProps) {
                           {hasVariants(product) && (
                             <Badge variant="secondary" className="mt-1">{product.variants!.length} varian • stok {productAvailableStock(product)}</Badge>
                           )}
+                          {lowStock.some((unit) => unit.productId === product.id) && (
+                            <Badge variant="destructive" className="mt-1">
+                              <AlertTriangle className="mr-1 h-3 w-3" /> Stok menipis
+                            </Badge>
+                          )}
                         </div>
                       </Card>
                     )
@@ -622,6 +662,24 @@ export default function POS({ onPrintRequest }: POSProps) {
               </CardTitle>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
+              {myOpenShift ? (
+                <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3 text-sm">
+                  <Clock className="mr-1 inline h-4 w-4" />
+                  Shift terbuka sejak {new Date(myOpenShift.openedAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })} — uang transaksi ini terikat shift Anda.
+                </div>
+              ) : (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
+                  <span>
+                    <AlertTriangle className="mr-1 inline h-4 w-4" />
+                    {activeStore?.shiftSettings?.requireShift
+                      ? 'Shift belum dibuka — transaksi uang akan ditolak server.'
+                      : 'Shift belum dibuka — uang transaksi tidak terikat shift.'}
+                  </span>
+                  <Button size="sm" variant="outline" onClick={() => router.push('/dashboard?view=shifts')}>
+                    Buka Shift
+                  </Button>
+                </div>
+              )}
               {activePendingOrder && (
                 <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm space-y-1">
                   <p className="font-semibold">Pending order {activePendingOrder.orderCode} • {activePendingOrder.status}</p>
@@ -899,6 +957,13 @@ export default function POS({ onPrintRequest }: POSProps) {
                     </p>
                   </div>
                 )}
+                {paymentMethod === 'Cash' && cart.length > 0 && (
+                  <CashTenderInput
+                    amountDue={amountDueNow}
+                    value={cashReceived}
+                    onChange={setCashReceived}
+                  />
+                )}
                 {!activePendingOrder && (
                   <Button
                     size="lg"
@@ -919,7 +984,7 @@ export default function POS({ onPrintRequest }: POSProps) {
                     size="lg" 
                     className="w-full font-headline text-lg tracking-wider" 
                     onClick={() => setIsCheckoutConfirmationOpen(true)}
-                    disabled={isProcessingCheckout || isLoading || cart.length === 0}
+                    disabled={isProcessingCheckout || isLoading || cart.length === 0 || (paymentMethod === 'Cash' && !cashTenderSufficient(amountDueNow, cashReceived))}
                 >
                     <CreditCard className="mr-2 h-5 w-5"/>
                     Proses Pembayaran & Selesaikan
@@ -1040,6 +1105,8 @@ export default function POS({ onPrintRequest }: POSProps) {
                 <AlertDialogTitle>Konfirmasi Transaksi</AlertDialogTitle>
                 <AlertDialogDescription>
                     Anda akan menyelesaikan transaksi dengan total Rp {totalAmount.toLocaleString('id-ID')} menggunakan metode pembayaran {paymentMethod}.
+                    {activePendingOrder && pendingPaidAmount > 0 && <> Sisa yang dibayar sekarang Rp {amountDueNow.toLocaleString('id-ID')}.</>}
+                    {paymentMethod === 'Cash' && <> Uang diterima Rp {(Number(cashReceived.replace(/\D/g, '')) || 0).toLocaleString('id-ID')}, kembalian Rp {Math.max(0, (Number(cashReceived.replace(/\D/g, '')) || 0) - amountDueNow).toLocaleString('id-ID')}.</>}
                     <br/><br/>
                     Pastikan detail pesanan sudah benar. Lanjutkan?
                 </AlertDialogDescription>

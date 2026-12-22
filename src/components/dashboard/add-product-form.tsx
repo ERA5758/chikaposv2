@@ -51,7 +51,8 @@ const FormSchema = z.object({
   brand: z.string().min(2, {
     message: 'Brand must be at least 2 characters.',
   }),
-  stock: z.coerce.number().min(0, 'Stock awal harus diisi.')
+  stock: z.coerce.number().min(0, 'Stock awal harus diisi.'),
+  minStock: z.coerce.number().min(0).optional(),
 });
 
 type AddProductFormProps = {
@@ -84,6 +85,7 @@ export function AddProductForm({ setDialogOpen, userRole, onProductAdded, active
       costPrice: 0,
       brand: '',
       stock: 1,
+      minStock: 0,
       description: '',
     },
   });
@@ -176,6 +178,7 @@ export function AddProductForm({ setDialogOpen, userRole, onProductAdded, active
             price: data.price,
             costPrice: costPrice,
             stock: data.stock,
+            minStock: data.minStock ?? 0,
             imageUrl: imageUrl,
             variants: useVariants ? variants : [],
             wholesaleTiers: useVariants ? [] : pricing.wholesaleTiers,
@@ -391,6 +394,21 @@ export function AddProductForm({ setDialogOpen, userRole, onProductAdded, active
                 <FormLabel>Stok Awal</FormLabel>
                 <FormControl>
                     <Input type="number" {...field} />
+                </FormControl>
+                <FormMessage />
+                </FormItem>
+            )}
+        />
+
+
+        <FormField
+            control={form.control}
+            name="minStock"
+            render={({ field }) => (
+                <FormItem>
+                <FormLabel>Stok Minimum (peringatan menipis, 0 = tidak dipantau)</FormLabel>
+                <FormControl>
+                    <Input type="number" min={0} {...field} />
                 </FormControl>
                 <FormMessage />
                 </FormItem>

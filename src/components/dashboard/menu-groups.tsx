@@ -6,6 +6,8 @@ import {
   Contact2,
   Gift,
   History,
+  Barcode,
+  Clock,
   LayoutGrid,
   Map,
   Newspaper,
@@ -50,6 +52,8 @@ export const MENU_GROUPS: MenuGroup[] = [
       { view: 'products', label: 'Produk', icon: BookOpenCheck, roles: ['admin', 'cashier'], tourId: 'sidebar-products' },
       { view: 'customers', label: 'Pelanggan', icon: Contact2, roles: ['admin', 'cashier'], tourId: 'sidebar-customers' },
       { view: 'inventory', label: 'Stok & Opname', icon: Boxes, roles: ['admin', 'cashier'], tourId: 'sidebar-inventory' },
+      { view: 'shifts', label: 'Shift Kasir', icon: Clock, roles: ['admin', 'cashier'], tourId: 'sidebar-shifts' },
+      { view: 'labels', label: 'Label Barcode', icon: Barcode, roles: ['admin', 'cashier'], tourId: 'sidebar-labels' },
     ],
   },
   {

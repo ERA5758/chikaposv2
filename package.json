@@ -15,7 +15,8 @@
     "test:topup-qris": "node scripts/test-topup-qris.mjs",
     "test:r2-upload": "node --experimental-strip-types scripts/test-r2-upload.mjs",
     "test:pricing": "node scripts/test-pricing.mjs",
-    "test:stock": "node --experimental-strip-types scripts/test-stock.mjs"
+    "test:stock": "node --experimental-strip-types scripts/test-stock.mjs",
+    "test:cashier": "node --experimental-strip-types scripts/test-cashier.mjs"
   },
   "dependencies": {
     "@genkit-ai/core": "^1.21.0",
