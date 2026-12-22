@@ -4,12 +4,19 @@ import { decideTopUp } from '@/lib/server/topup-approval';
 
 // Daftar pengajuan top-up untuk panel superadmin.
 // GET ?status=pending|disetujui|ditolak (tanpa parameter = semua).
-// Status retail memakai istilah lama 'disetujui'/'ditolak'.
+// Koleksi bersama F&B + retail: status F&B 'completed'/'rejected'
+// ikut terbaca pada filter disetujui/ditolak.
 // POST { requestId, decision } dipertahankan dari halaman
 // /superadmin-qris lama; panel memakai POST /top-ups/[id].
 // Keduanya lewat decideTopUp yang sama (transaksional anti-dobel,
 // audit log di dalamnya).
-const STATUSES = ['pending', 'disetujui', 'ditolak'];
+const STATUS_GROUPS: Record<string, string[]> = {
+  pending: ['pending'],
+  disetujui: ['disetujui', 'completed'],
+  completed: ['disetujui', 'completed'],
+  ditolak: ['ditolak', 'rejected'],
+  rejected: ['ditolak', 'rejected'],
+};
 
 export async function GET(req: NextRequest) {
   const gate = await requireSuperAdmin(req);
@@ -18,12 +25,8 @@ export async function GET(req: NextRequest) {
 
   const status = req.nextUrl.searchParams.get('status');
   try {
-    let query: FirebaseFirestore.Query = db.collection('topUpRequests');
-    if (status && STATUSES.includes(status)) {
-      query = query.where('status', '==', status);
-    }
     const [snap, storesSnap] = await Promise.all([
-      query.get(),
+      db.collection('topUpRequests').get(),
       db.collection('stores').select('storeType').get(),
     ]);
     // Asal top-up diturunkan dari jenis tokonya (koleksi bersama
@@ -41,6 +44,7 @@ export async function GET(req: NextRequest) {
         ...doc.data(),
         storeType: storeTypeById.get(doc.data().storeId) ?? null,
       }) as any)
+      .filter((t) => !status || !STATUS_GROUPS[status] || STATUS_GROUPS[status].includes(t.status))
       .sort((a, b) => {
         // Pending paling atas, lalu terbaru.
         if ((a.status === 'pending') !== (b.status === 'pending')) {

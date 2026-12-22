@@ -13,6 +13,7 @@ export interface TopUpDecisionResult {
   error?: string;
   storeId?: string;
   tokensToAdd?: number;
+  newStatus?: string;
 }
 
 export async function decideTopUp(
@@ -22,9 +23,6 @@ export async function decideTopUp(
   actorUid: string,
   extra: { mutationId?: string } = {},
 ): Promise<TopUpDecisionResult> {
-  // Status retail memakai istilah lama 'disetujui'/'ditolak'
-  // (UI riwayat + Cloud Function notifikasi WA mengenalnya).
-  const newStatus = decision === 'approve' ? 'disetujui' : 'ditolak';
   const processedAt = new Date().toISOString();
 
   const result = await db.runTransaction(async (tx) => {
@@ -43,6 +41,15 @@ export async function decideTopUp(
     if (!storeDoc.exists) {
       return { status: 404, error: 'Toko pengajuan tidak ditemukan' } as TopUpDecisionResult;
     }
+
+    // Satu panel/koleksi untuk F&B + retail, tetapi kosakata status
+    // berbeda: retail 'disetujui'/'ditolak' (UI riwayat + Cloud
+    // Function notifikasi WA mengenalnya), F&B 'completed'/'rejected'.
+    // Status mengikuti jenis toko agar approve dari panel aplikasi
+    // mana pun tetap terbaca UI produk pemilik top-up.
+    const newStatus = storeDoc.data()?.storeType === 'fnb'
+      ? (decision === 'approve' ? 'completed' : 'rejected')
+      : (decision === 'approve' ? 'disetujui' : 'ditolak');
 
     let claimRef = null;
     if (decision === 'approve' && extra.mutationId) {
@@ -76,7 +83,7 @@ export async function decideTopUp(
         });
       }
     }
-    return { status: 200, storeId: request.storeId, tokensToAdd: request.tokensToAdd } as TopUpDecisionResult;
+    return { status: 200, storeId: request.storeId, tokensToAdd: request.tokensToAdd, newStatus } as TopUpDecisionResult;
   });
 
   if (result.status === 200) {

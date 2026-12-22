@@ -180,9 +180,15 @@ export default function SuperadminPage() {
       (storeTypeFilter === 'unclassified' ? !s.storeType : s.storeType === storeTypeFilter)) &&
     `${s.name} ${s.location} ${s.adminName || ''} ${s.catalogSlug || ''} ${storeTypeLabel(s.storeType)}`
       .toLowerCase().includes(storeSearch.toLowerCase()));
+  // Status top-up retail 'disetujui'/'ditolak', F&B 'completed'/'rejected'.
+  const topUpStatusGroup: Record<string, string[]> = {
+    pending: ['pending'],
+    disetujui: ['disetujui', 'completed'],
+    ditolak: ['ditolak', 'rejected'],
+  };
   const filteredTopUps = topUpFilter === 'all'
     ? topUps
-    : topUps.filter((t) => t.status === topUpFilter);
+    : topUps.filter((t) => (topUpStatusGroup[topUpFilter] || [topUpFilter]).includes(t.status));
   const maxMonthly = Math.max(1, ...(overview?.monthlyRevenue || []).map((m: any) => m.revenue));
 
   return (
@@ -460,8 +466,8 @@ function StoreTypeBadge({ storeType }: { storeType?: string | null }) {
 
 function StatusBadge({ status }: { status: string }) {
   if (status === 'pending') return <Badge variant="secondary">Pending</Badge>;
-  if (status === 'disetujui') return <Badge>Disetujui</Badge>;
-  if (status === 'ditolak') return <Badge variant="destructive">Ditolak</Badge>;
+  if (status === 'disetujui' || status === 'completed') return <Badge>Disetujui</Badge>;
+  if (status === 'ditolak' || status === 'rejected') return <Badge variant="destructive">Ditolak</Badge>;
   if (status === 'active') return <Badge>Aktif</Badge>;
   if (status === 'inactive') return <Badge variant="destructive">Nonaktif</Badge>;
   return <Badge variant="outline">{status}</Badge>;

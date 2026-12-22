@@ -4,8 +4,9 @@ rules_version = '2';
 // satu panel superadmin). Deploy rules dari repo mana pun menimpa yang
 // lain, jadi file ini adalah union kedua produk: koleksi dapur/meja
 // F&B (subkoleksi stores) dan pending order retail sama-sama diizinkan.
-// Repo chikafnbv2 perlu menyalin union yang sama agar deploy dari sana
-// tidak menghapus perlindungan retail (dan sebaliknya).
+// File ini identik di repo chikafnbv2 dan chikaposv2; setiap
+// perubahan rules wajib disalin ke repo satunya agar deploy dari
+// mana pun tidak menghapus perlindungan produk lain.
 // Isolasi data antar-toko (multi-tenant).
 //
 // Model data:
