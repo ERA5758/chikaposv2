@@ -13,19 +13,21 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
-import { Loader, Banknote, History, Send, Copy, Coins, MessageSquare } from 'lucide-react';
+import { Loader, Banknote, History, Send, Copy, Coins, QrCode as QrCodeIcon, Landmark, CheckCircle } from 'lucide-react';
 import { useAuth } from '@/contexts/auth-context';
 import { db } from '@/lib/firebase';
 import { getStorage, ref, uploadBytes, getDownloadURL } from "firebase/storage";
-import { collection, query, orderBy, onSnapshot, where } from 'firebase/firestore';
-import type { TopUpRequest, BankAccountSettings } from '@/lib/types';
+import { collection, query, orderBy, onSnapshot } from 'firebase/firestore';
+import type { TopUpRequest } from '@/lib/types';
+import { getBankAccountSettings, type BankAccountSettings } from '@/lib/bank-account-settings';
+import { getPlatformQrisSettings, type PlatformQrisSettings } from '@/lib/qris-settings';
+import { QrisPaymentCode } from '@/components/qris-payment-code';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../ui/table';
 import { Badge } from '../ui/badge';
 import { format } from 'date-fns';
 import { Skeleton } from '../ui/skeleton';
 import { auth } from '@/lib/firebase';
 import { useDashboard } from '@/contexts/dashboard-context';
-import { sendWaConfirmation } from '@/lib/actions';
 
 type TopUpDialogProps = {
   setDialogOpen: (open: boolean) => void;
@@ -40,18 +42,29 @@ export function TopUpDialog({ setDialogOpen }: TopUpDialogProps) {
   const [uniqueCode, setUniqueCode] = React.useState(0);
   const [proofFile, setProofFile] = React.useState<File | null>(null);
   const [isLoading, setIsLoading] = React.useState(false);
-  const [isConfirming, setIsConfirming] = React.useState(false);
   const [history, setHistory] = React.useState<TopUpRequest[]>([]);
-  
-  // Read bank settings from environment variables
-  const bankSettings: BankAccountSettings = {
-    bankName: process.env.NEXT_PUBLIC_BANK_NAME || 'N/A',
-    accountNumber: process.env.NEXT_PUBLIC_BANK_ACCOUNT_NUMBER || 'N/A',
-    accountHolder: process.env.NEXT_PUBLIC_BANK_ACCOUNT_HOLDER || 'N/A',
-  };
+  const [bankSettings, setBankSettings] = React.useState<BankAccountSettings | null>(null);
+  const [qrisSettings, setQrisSettings] = React.useState<PlatformQrisSettings | null>(null);
+  const [paymentMethod, setPaymentMethod] = React.useState<'bank-transfer' | 'qris'>('bank-transfer');
+  const [qrisRequest, setQrisRequest] = React.useState<{ id: string; totalAmount: number; uniqueCode: number } | null>(null);
+  const [qrisStatus, setQrisStatus] = React.useState<'waiting' | 'completed' | 'rejected'>('waiting');
+  const [isCreatingQris, setIsCreatingQris] = React.useState(false);
 
   React.useEffect(() => {
-    setUniqueCode(Math.floor(Math.random() * 900) + 100);
+    // Kode unik retail 7000..7999 dipilih & dikunci server.
+    setUniqueCode(7000);
+    getBankAccountSettings().then((settings) => setBankSettings(
+      settings.accountNumber ? settings : {
+        bankName: process.env.NEXT_PUBLIC_BANK_NAME || '',
+        accountNumber: process.env.NEXT_PUBLIC_BANK_ACCOUNT_NUMBER || '',
+        accountHolder: process.env.NEXT_PUBLIC_BANK_ACCOUNT_HOLDER || '',
+      },
+    ));
+    getPlatformQrisSettings().then((settings) => {
+      setQrisSettings(settings);
+      // QRIS dinamis jadi pilihan utama bila platform sudah mengaturnya.
+      if (settings?.payload) setPaymentMethod('qris');
+    });
   }, []);
 
   React.useEffect(() => {
@@ -96,14 +109,13 @@ export function TopUpDialog({ setDialogOpen }: TopUpDialogProps) {
         throw new Error("Authentication failed. Please log in again.");
       }
       
+      // Retail belum memakai R2: bukti top-up ke Firebase Storage.
       const storage = getStorage();
       const proofRef = ref(storage, `top-up-proofs/${activeStore.id}/${Date.now()}-${proofFile.name}`);
       const uploadResult = await uploadBytes(proofRef, proofFile);
       const proofUrl = await getDownloadURL(uploadResult.ref);
 
-      const totalAmount = amount + uniqueCode;
-      const tokensToAdd = amount / feeSettings.tokenValueRp;
-      
+
       const response = await fetch('/api/top-up', {
         method: 'POST',
         headers: {
@@ -114,21 +126,19 @@ export function TopUpDialog({ setDialogOpen }: TopUpDialogProps) {
             storeId: activeStore.id,
             storeName: activeStore.name,
             amount: amount,
-            tokensToAdd: tokensToAdd,
-            uniqueCode: uniqueCode,
-            totalAmount: totalAmount,
             proofUrl: proofUrl,
+            paymentMethod: paymentMethod,
         }),
       });
 
+      const result = await response.json().catch(() => ({}));
       if (!response.ok) {
-        const errorResult = await response.json();
-        throw new Error(errorResult.error || 'Failed to submit top-up request.');
+        throw new Error(result.error || 'Failed to submit top-up request.');
       }
 
       toast({
         title: 'Pengajuan Top Up Terkirim!',
-        description: `Pengajuan sebesar Rp ${totalAmount.toLocaleString('id-ID')} sedang diproses.`,
+        description: `Pengajuan sebesar Rp ${(result.totalAmount ?? amount).toLocaleString('id-ID')} sedang diproses.`,
       });
       
       setDialogOpen(false);
@@ -145,6 +155,66 @@ export function TopUpDialog({ setDialogOpen }: TopUpDialogProps) {
     }
   };
 
+  const handleCreateQris = async () => {
+    if (!activeStore || !currentUser || amount <= 0 || !feeSettings) return;
+    setIsCreatingQris(true);
+    try {
+      const idToken = await auth.currentUser?.getIdToken();
+      if (!idToken) throw new Error('Sesi berakhir, silakan login lagi.');
+      // Server memilih kode unik retail 7000..7999 dan mengunci
+      // nominalnya; bentrok nominal dijawab 409 untuk dicoba lagi.
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const response = await fetch('/api/top-up', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+          body: JSON.stringify({ storeId: activeStore.id, amount, paymentMethod: 'qris' }),
+        });
+        const result = await response.json().catch(() => ({}));
+        if (response.ok && result.requestId) {
+          setUniqueCode(result.uniqueCode);
+          setQrisRequest({ id: result.requestId, totalAmount: result.totalAmount, uniqueCode: result.uniqueCode });
+          setQrisStatus('waiting');
+          return;
+        }
+        if (result.code === 'unique-amount-clash') continue;
+        throw new Error(result.error || 'Gagal membuat pengajuan QRIS.');
+      }
+      throw new Error('Nominal unik bentrok terus, coba lagi sebentar.');
+    } catch (error) {
+      toast({ variant: 'destructive', title: 'Gagal Membuat QRIS', description: (error as Error).message });
+    } finally {
+      setIsCreatingQris(false);
+    }
+  };
+
+  // Setelah QR tampil, cek mutasi GoPay berkala sampai terverifikasi.
+  React.useEffect(() => {
+    if (!qrisRequest || qrisStatus !== 'waiting' || !activeStore) return;
+    let cancelled = false;
+    const check = async () => {
+      try {
+        const idToken = await auth.currentUser?.getIdToken();
+        if (!idToken) return;
+        const response = await fetch('/api/top-up/check', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+          body: JSON.stringify({ storeId: activeStore.id, requestId: qrisRequest.id }),
+        });
+        const result = await response.json().catch(() => ({}));
+        if (cancelled) return;
+        if (result.status === 'disetujui') {
+          setQrisStatus('completed');
+          toast({ title: 'Pembayaran Terdeteksi!', description: 'Saldo token toko Anda sudah bertambah.' });
+        } else if (result.status === 'ditolak') {
+          setQrisStatus('rejected');
+        }
+      } catch { /* cek berikutnya 10 detik lagi */ }
+    };
+    check();
+    const timer = setInterval(check, 10000);
+    return () => { cancelled = true; clearInterval(timer); };
+  }, [qrisRequest, qrisStatus, activeStore, toast]);
+
   const copyToClipboard = (text: string) => {
     navigator.clipboard.writeText(text).then(() => {
         toast({ title: "Nomor Rekening Disalin!" });
@@ -154,23 +224,10 @@ export function TopUpDialog({ setDialogOpen }: TopUpDialogProps) {
     });
   };
 
-  const handleConfirmWa = async (request: TopUpRequest) => {
-    setIsConfirming(true);
-    try {
-      await sendWaConfirmation(request);
-      toast({ title: 'Konfirmasi Terkirim', description: 'Pesan konfirmasi telah dikirim ke admin platform.' });
-    } catch (error) {
-      toast({ variant: 'destructive', title: 'Gagal Mengirim Konfirmasi', description: (error as Error).message });
-    } finally {
-      setIsConfirming(false);
-    }
-  }
-
-
   const getStatusBadge = (status: TopUpRequest['status']) => {
     switch (status) {
       case 'pending': return <Badge variant="secondary" className='bg-yellow-500/20 text-yellow-700 border-yellow-500/50'>Pending</Badge>;
-      case 'disetujui': return <Badge variant="secondary" className='bg-green-500/20 text-green-700 border-green-500/50'>Disetujui</Badge>;
+      case 'disetujui': return <Badge variant="secondary" className='bg-green-500/20 text-green-700 border-green-500/50'>Selesai</Badge>;
       case 'ditolak': return <Badge variant="destructive">Ditolak</Badge>;
       default: return <Badge variant="outline">{status}</Badge>;
     }
@@ -197,21 +254,91 @@ export function TopUpDialog({ setDialogOpen }: TopUpDialogProps) {
           </CardHeader>
           <CardContent>
             <form onSubmit={handleSubmit} className="space-y-4">
+               {!qrisSettings?.payload && (
+                 <div className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
+                   <p className="font-semibold">QRIS dinamis belum aktif</p>
+                   <p className="text-muted-foreground">
+                     Payload QRIS MiraTrade belum disimpan. Buka{' '}
+                     <a href="/superadmin" className="font-medium text-primary underline">
+                       panel superadmin → Pengaturan → QRIS platform
+                     </a>
+                     , unggah gambar QRIS MiraTrade, isi Merchant ID GoPay, simpan,
+                     lalu login OTP GoPay Merchant. Setelah itu top-up otomatis
+                     memakai QRIS dan terverifikasi dari mutasi.
+                   </p>
+                 </div>
+               )}
+               {qrisSettings?.payload && (
+                 <div className="grid grid-cols-2 gap-2">
+                   <Button type="button" variant={paymentMethod === 'qris' ? 'default' : 'outline'}
+                     onClick={() => setPaymentMethod('qris')}>
+                     <QrCodeIcon className="mr-2 h-4 w-4" /> QRIS
+                   </Button>
+                   <Button type="button" variant={paymentMethod === 'bank-transfer' ? 'default' : 'outline'}
+                     onClick={() => setPaymentMethod('bank-transfer')}>
+                     <Landmark className="mr-2 h-4 w-4" /> Transfer Bank
+                   </Button>
+                 </div>
+               )}
+               {paymentMethod === 'qris' && qrisSettings?.payload ? (
+                 qrisRequest ? (
+                 <div className="rounded-lg border p-4">
+                   {qrisStatus === 'completed' ? (
+                     <div className="py-8 text-center">
+                       <CheckCircle className="mx-auto mb-3 h-14 w-14 text-green-600" />
+                       <p className="text-lg font-bold">Pembayaran Terverifikasi Otomatis</p>
+                       <p className="text-sm text-muted-foreground">
+                         Saldo token bertambah {(amount / (feeSettings?.tokenValueRp || 1)).toLocaleString('id-ID')} token.
+                       </p>
+                     </div>
+                   ) : (
+                     <>
+                       <QrisPaymentCode
+                         qrisPayload={qrisSettings.payload}
+                         amount={qrisRequest.totalAmount}
+                         storeName={qrisSettings.merchantName || 'Chika POS'}
+                         reference={`TOPUP-${qrisRequest.uniqueCode}`}
+                         size={220}
+                       />
+                       <p className="mt-2 flex items-center justify-center gap-2 text-center text-xs text-muted-foreground">
+                         <Loader className="h-3 w-3 animate-spin" />
+                         Menunggu pembayaran... terdeteksi otomatis dari mutasi GoPay, tanpa unggah bukti.
+                       </p>
+                     </>
+                   )}
+                 </div>
+                 ) : (
+                 <div className="rounded-lg border p-4 text-center">
+                   <QrCodeIcon className="mx-auto mb-2 h-10 w-10 text-primary" />
+                   <p className="text-sm text-muted-foreground">
+                     Nominal unik dikunci dulu, lalu QR ditampilkan. Pembayaran terdeteksi
+                     otomatis dari mutasi GoPay dan saldo token langsung bertambah.
+                   </p>
+                 </div>
+                 )
+               ) : (
                <div>
                   <p className="text-sm text-muted-foreground mb-2">Silakan transfer ke rekening berikut:</p>
-                  <Card className="bg-secondary/50">
-                      <CardContent className="p-4 space-y-2">
-                         <div className="text-lg font-bold">{bankSettings.bankName}</div>
-                         <div className="flex items-center justify-between">
-                           <div className="font-mono text-xl text-primary">{bankSettings.accountNumber}</div>
-                           <Button type="button" size="icon" variant="ghost" className="h-8 w-8" onClick={() => copyToClipboard(bankSettings.accountNumber)}>
-                             <Copy className="h-4 w-4"/>
-                           </Button>
-                         </div>
-                         <div className="text-sm">a/n {bankSettings.accountHolder}</div>
-                      </CardContent>
-                  </Card>
+                  {bankSettings ? (
+                    <Card className="bg-secondary/50">
+                        <CardContent className="p-4 space-y-2">
+                           <div className="text-lg font-bold">{bankSettings.bankName}</div>
+                           <div className="flex items-center justify-between">
+                             <div className="font-mono text-xl text-primary">{bankSettings.accountNumber}</div>
+                             <Button type="button" size="icon" variant="ghost" className="h-8 w-8" onClick={() => copyToClipboard(bankSettings.accountNumber)}>
+                               <Copy className="h-4 w-4"/>
+                             </Button>
+                           </div>
+                           <div className="text-sm">a/n {bankSettings.accountHolder}</div>
+                        </CardContent>
+                    </Card>
+                  ) : (
+                    <div className="space-y-1">
+                      <Skeleton className="h-24 w-full" />
+                    </div>
+                  )}
                </div>
+               )}
               <div className="space-y-2">
                 <Label htmlFor="amount">Jumlah Top Up (Rp)</Label>
                 <Input
@@ -219,9 +346,9 @@ export function TopUpDialog({ setDialogOpen }: TopUpDialogProps) {
                   type="number"
                   value={amount}
                   onChange={(e) => setAmount(Number(e.target.value))}
-                  min="50000"
-                  step="50000"
-                  disabled={isLoading}
+                  min="10000"
+                  step="10000"
+                  disabled={isLoading || Boolean(qrisRequest)}
                 />
                 <div className="flex flex-wrap gap-2 pt-2">
                     {topUpOptions.map(option => (
@@ -247,27 +374,43 @@ export function TopUpDialog({ setDialogOpen }: TopUpDialogProps) {
                         </div>
                     </div>
                     <div className="flex justify-between items-center">
-                        <CardDescription>Total Transfer (termasuk kode unik)</CardDescription>
+                        <CardDescription>Total {paymentMethod === 'qris' ? 'Bayar' : 'Transfer'} (termasuk kode unik)</CardDescription>
                          <CardTitle className="text-2xl font-mono text-primary">
-                            Rp {(amount + uniqueCode).toLocaleString('id-ID')}
+                            Rp {(qrisRequest ? qrisRequest.totalAmount : amount + uniqueCode).toLocaleString('id-ID')}{!qrisRequest && <span className="text-sm font-normal"> + kode unik 7xxx dari server</span>}
                         </CardTitle>
                     </div>
                 </CardContent>
               </Card>
-              <div className="space-y-2">
-                <Label htmlFor="proof">Unggah Bukti Transfer</Label>
-                <Input
-                  id="proof"
-                  type="file"
-                  onChange={handleFileChange}
-                  accept="image/png, image/jpeg, application/pdf"
-                  disabled={isLoading}
-                />
-              </div>
-              <Button type="submit" className="w-full" disabled={isLoading || !proofFile}>
-                {isLoading ? <Loader className="mr-2 h-4 w-4 animate-spin" /> : <Send className="mr-2 h-4 w-4"/>}
-                Kirim Pengajuan
-              </Button>
+              {paymentMethod === 'bank-transfer' && (
+                <div className="space-y-2">
+                  <Label htmlFor="proof">Unggah Bukti Transfer</Label>
+                  <Input
+                    id="proof"
+                    type="file"
+                    onChange={handleFileChange}
+                    accept="image/png, image/jpeg, application/pdf"
+                    disabled={isLoading}
+                  />
+                </div>
+              )}
+              {paymentMethod === 'qris' ? (
+                qrisStatus === 'completed' ? (
+                  <Button type="button" className="w-full" onClick={() => setDialogOpen(false)}>
+                    Selesai
+                  </Button>
+                ) : (
+                  <Button type="button" className="w-full" disabled={isCreatingQris || Boolean(qrisRequest)}
+                    onClick={handleCreateQris}>
+                    {isCreatingQris ? <Loader className="mr-2 h-4 w-4 animate-spin" /> : <QrCodeIcon className="mr-2 h-4 w-4"/>}
+                    {qrisRequest ? 'Menunggu Pembayaran QRIS...' : 'Buat QRIS & Bayar'}
+                  </Button>
+                )
+              ) : (
+                <Button type="submit" className="w-full" disabled={isLoading || !proofFile}>
+                  {isLoading ? <Loader className="mr-2 h-4 w-4 animate-spin" /> : <Send className="mr-2 h-4 w-4"/>}
+                  Kirim Pengajuan
+                </Button>
+              )}
             </form>
           </CardContent>
         </Card>
@@ -286,23 +429,14 @@ export function TopUpDialog({ setDialogOpen }: TopUpDialogProps) {
                         <TableHead>Tanggal</TableHead>
                         <TableHead className="text-right">Token</TableHead>
                         <TableHead>Status</TableHead>
-                        <TableHead className="text-right">Aksi</TableHead>
                     </TableRow>
                 </TableHeader>
                 <TableBody>
                     {history.slice(0, 5).map(item => (
                         <TableRow key={item.id}>
                             <TableCell>{format(new Date(item.requestedAt), 'dd/MM/yy HH:mm')}</TableCell>
-                            <TableCell className="font-mono text-right">{(item.tokensToAdd ?? 0).toLocaleString('id-ID')}</TableCell>
+                            <TableCell className="font-mono text-right">{(item.tokensToAdd ?? 'N/A').toLocaleString('id-ID')}</TableCell>
                             <TableCell>{getStatusBadge(item.status)}</TableCell>
-                            <TableCell className="text-right">
-                                {item.status === 'pending' && (
-                                    <Button variant="outline" size="sm" onClick={() => handleConfirmWa(item)} disabled={isConfirming}>
-                                        {isConfirming ? <Loader className="mr-2 h-3 w-3 animate-spin"/> : <MessageSquare className="mr-2 h-3 w-3"/>}
-                                        Konfirmasi WA
-                                    </Button>
-                                )}
-                            </TableCell>
                         </TableRow>
                     ))}
                 </TableBody>
@@ -313,5 +447,3 @@ export function TopUpDialog({ setDialogOpen }: TopUpDialogProps) {
     </DialogContent>
   );
 }
-
-    

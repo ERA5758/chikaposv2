@@ -49,6 +49,7 @@ import {
   remainingAmountOf,
 } from '@/lib/pending-order';
 import { expirePendingOrdersLazy, pendingOrderAction } from '@/lib/pending-order-client';
+import { QrisPaymentCode } from '@/components/qris-payment-code';
 
 const statusBadgeClass: Record<string, string> = {
   Baru: 'bg-amber-500/15 text-amber-700 border-amber-500/40',
@@ -342,6 +343,16 @@ function OrderDetailsDialog({
                   </Button>
                 ))}
               </div>
+              {dpMethod === 'QRIS' && Number(dpAmount) > 0 && (
+                <QrisPaymentCode
+                  qrisPayload={activeStore.qrisPayload}
+                  qrisImageUrl={activeStore.qrisImageUrl}
+                  amount={Math.min(Number(dpAmount) || 0, remaining)}
+                  storeName={activeStore.name}
+                  reference={order.orderCode}
+                  size={200}
+                />
+              )}
               <Button className="w-full" disabled={busy} onClick={handleSaveDp}>
                 Simpan DP
               </Button>

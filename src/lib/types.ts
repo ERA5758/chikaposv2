@@ -58,6 +58,10 @@ export type Store = {
   logoUrl?: string;
   description?: string;
   qrisImageUrl?: string;
+  // Payload QRIS statis toko untuk QR dinamis nominal pas
+  // (kasir, katalog, DP pending). Gambar di atas fallback.
+  qrisPayload?: string;
+  qrisMerchantName?: string;
   // Tenggat ambil pending order (hari); kosong = default 3 hari.
   pendingOrderExpiryDays?: number;
 };
@@ -278,10 +282,15 @@ export type TopUpRequest = {
   tokensToAdd: number;
   uniqueCode: number;
   totalAmount: number;
-  proofUrl: string;
+  // QRIS dibuat sebelum bayar (verifikasi mutasi GoPay), bukti
+  // hanya wajib untuk transfer bank manual.
+  proofUrl?: string | null;
+  paymentMethod?: 'qris' | 'bank-transfer';
   status: 'pending' | 'disetujui' | 'ditolak';
   requestedAt: string; // ISO 8601 string
   processedAt?: string; // ISO 8601 string
+  processedBy?: string;
+  autoVerifiedMutationId?: string;
 };
 
 export type TransactionFeeSettings = {

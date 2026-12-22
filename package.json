@@ -10,7 +10,9 @@
     "typecheck": "tsc --noEmit",
     "deploy:firebase": "firebase deploy --only functions,hosting",
     "test:catalog-order": "node scripts/test-catalog-order.mjs",
-    "test:pending-order": "node scripts/test-pending-order.mjs"
+    "test:pending-order": "node scripts/test-pending-order.mjs",
+    "test:qris": "node scripts/test-qris.mjs",
+    "test:topup-qris": "node scripts/test-topup-qris.mjs"
   },
   "dependencies": {
     "@genkit-ai/core": "^1.21.0",

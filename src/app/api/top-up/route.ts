@@ -1,70 +1,137 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getFirebaseAdmin } from '@/lib/server/firebase-admin';
 import { internalSendWhatsapp } from '@/lib/server/whatsapp';
+import { getTransactionFeeSettings } from '@/lib/server/app-settings';
+import { isRetailTopUpAmount, pickRetailUniqueCode } from '@/lib/topup-unique';
 import { formatWhatsappNumber } from '@/lib/utils';
 
+// Pengajuan top-up token. Server yang menentukan kode unik retail
+// (7000..7999, lihat lib/topup-unique.ts — rentang terpisah dari
+// MiraTrade 1..999 dan Chika POS F&B 100..999 karena merchant GoPay
+// yang sama) dan mengunci nominal total selama pending
+// (topUpAmountLocks), supaya pencocokan mutasi tidak ambigu. Token
+// dihitung dari pengaturan platform, bukan dari klien.
+//
+// QRIS: pengajuan dibuat sebelum bayar, QR nominal unik ditampilkan
+// dialog, verifikasi otomatis dari mutasi GoPay (/api/top-up/check
+// + cron). Transfer bank: wajib bukti, verifikasi manual
+// superadmin. Keduanya tetap bisa di-approve/reject manual.
 export async function POST(req: NextRequest) {
-    const { auth, db } = getFirebaseAdmin();
-    const authorization = req.headers.get('Authorization');
-    if (!authorization?.startsWith('Bearer ')) {
-      return NextResponse.json({ error: 'Unauthorized: Missing or invalid token' }, { status: 401 });
-    }
-    const idToken = authorization.split('Bearer ')[1];
-    
-    try {
-        const decodedToken = await auth.verifyIdToken(idToken);
-        const { uid, name } = decodedToken;
-        const { storeId, storeName, amount, tokensToAdd, uniqueCode, totalAmount, proofUrl } = await req.json();
+  const { auth, db } = getFirebaseAdmin();
+  const authorization = req.headers.get('Authorization');
+  if (!authorization?.startsWith('Bearer ')) {
+    return NextResponse.json({ error: 'Unauthorized: Missing or invalid token' }, { status: 401 });
+  }
+  try {
+    const decodedToken = await auth.verifyIdToken(authorization.split('Bearer ')[1]);
+    const { uid, name } = decodedToken;
+    const body = await req.json().catch(() => ({}));
+    const storeId = String(body.storeId || '');
+    const amount = Math.round(Number(body.amount) || 0);
+    const proofUrl = body.proofUrl ? String(body.proofUrl) : null;
+    const method = body.paymentMethod === 'qris' ? 'qris' : 'bank-transfer';
 
-        if (!storeId || !storeName || !amount || !tokensToAdd || !totalAmount || !proofUrl) {
-            return NextResponse.json({ error: 'Missing required top-up data.' }, { status: 400 });
+    if (!storeId || !isRetailTopUpAmount(amount) || (method !== 'qris' && !proofUrl)) {
+      return NextResponse.json(
+        { error: 'Data top-up tidak lengkap. Nominal harus kelipatan Rp10.000 dan transfer bank wajib bukti.' },
+        { status: 400 },
+      );
+    }
+
+    const [userDoc, storeDoc, feeSettings] = await Promise.all([
+      db.collection('users').doc(uid).get(),
+      db.collection('stores').doc(storeId).get(),
+      getTransactionFeeSettings(),
+    ]);
+    if (!storeDoc.exists) {
+      return NextResponse.json({ error: 'Toko tidak ditemukan.' }, { status: 404 });
+    }
+    const user = userDoc.data();
+    const store = storeDoc.data() as any;
+    const isMember =
+      user?.role === 'superadmin' ||
+      user?.storeId === storeId ||
+      (Array.isArray(store.adminUids) && store.adminUids.includes(uid));
+    if (!userDoc.exists || user?.status !== 'active' || !isMember) {
+      return NextResponse.json({ error: 'Bukan anggota toko ini.' }, { status: 403 });
+    }
+
+    const tokensToAdd = amount / feeSettings.tokenValueRp;
+    const requestedAt = new Date().toISOString();
+
+    const locksSnap = await db.collection('topUpAmountLocks').get();
+    const usedTotals = new Set(
+      locksSnap.docs
+        .filter((d) => Date.parse(d.data()?.createdAt || '') > Date.now() - 7 * 24 * 60 * 60_000)
+        .map((d) => Number(d.id)),
+    );
+    const picked = pickRetailUniqueCode(amount, usedTotals);
+    if (!picked) {
+      return NextResponse.json(
+        { error: 'Nominal unik sedang penuh. Coba lagi sebentar.', code: 'unique-amount-clash' },
+        { status: 409 },
+      );
+    }
+
+    const requestRef = db.collection('topUpRequests').doc();
+    const newRequestData = {
+      storeId,
+      storeName: store.name || '',
+      userId: uid,
+      userName: name || user?.name || 'User',
+      amount,
+      tokensToAdd,
+      uniqueCode: picked.uniqueCode,
+      totalAmount: picked.totalAmount,
+      proofUrl,
+      paymentMethod: method,
+      status: 'pending' as const,
+      requestedAt,
+    };
+
+    const lockRef = db.collection('topUpAmountLocks').doc(String(picked.totalAmount));
+    const locked = await db.runTransaction(async (tx) => {
+      const lockDoc = await tx.get(lockRef);
+      const lockAge = Date.now() - Date.parse(lockDoc.data()?.createdAt || '');
+      if (lockDoc.exists && lockAge < 7 * 24 * 60 * 60_000) return false;
+      tx.set(lockRef, { requestId: requestRef.id, storeId, createdAt: requestedAt });
+      tx.set(requestRef, newRequestData);
+      tx.set(storeDoc.ref.collection('topUpRequests').doc(requestRef.id), newRequestData);
+      return true;
+    });
+    if (!locked) {
+      return NextResponse.json(
+        { error: 'Nominal unik sedang dipakai pengajuan lain. Coba lagi untuk kode unik baru.', code: 'unique-amount-clash' },
+        { status: 409 },
+      );
+    }
+
+    const successResponse = NextResponse.json({
+      success: true,
+      id: requestRef.id,
+      requestId: requestRef.id,
+      uniqueCode: picked.uniqueCode,
+      totalAmount: picked.totalAmount,
+      tokensToAdd,
+    });
+
+    (async () => {
+      try {
+        const adminMessage = `*Permintaan Top-up Baru*\n\nToko: *${newRequestData.storeName}*\nPengaju: *${newRequestData.userName}*\nJumlah: *Rp ${picked.totalAmount.toLocaleString('id-ID')}* (+${tokensToAdd.toLocaleString('id-ID')} Token)\nMetode: *${method === 'qris' ? 'QRIS' : 'Transfer Bank'}*\nStatus: *Pending*\n\n${proofUrl ? `Lihat bukti: ${proofUrl}` : 'Verifikasi otomatis dari mutasi GoPay.'}`;
+        await internalSendWhatsapp(adminMessage, undefined, true);
+        const userWhatsapp = user?.whatsapp;
+        if (userWhatsapp) {
+          const userMessage = `Halo *${newRequestData.userName}*, pengajuan top up Pradana Token Anda untuk toko *${newRequestData.storeName}* sebesar *Rp ${picked.totalAmount.toLocaleString('id-ID')}* telah berhasil kami terima dan sedang dalam proses verifikasi.`;
+          await internalSendWhatsapp(userMessage, formatWhatsappNumber(userWhatsapp));
         }
+      } catch (whatsappError) {
+        console.error('Error sending top-up notifications:', whatsappError);
+      }
+    })();
 
-        const newRequestData = {
-            storeId,
-            storeName,
-            userId: uid,
-            userName: name || 'User',
-            amount,
-            tokensToAdd,
-            uniqueCode,
-            totalAmount,
-            proofUrl,
-            status: 'pending' as const,
-            requestedAt: new Date().toISOString(),
-        };
-
-        const topUpRef = await db.collection('topUpRequests').add(newRequestData);
-        // Also sync to store's subcollection for client-side history
-        await db.collection('stores').doc(storeId).collection('topUpRequests').doc(topUpRef.id).set(newRequestData);
-
-        console.info(`Top-up request submitted for store ${storeId} by user ${uid}`);
-
-        // --- Handle WhatsApp notifications directly ---
-        (async () => {
-            try {
-                // Notify platform admin
-                const adminMessage = `🔔 *Permintaan Top-up Baru*\n\nToko: *${storeName}*\nPengaju: *${name}*\nJumlah: *Rp ${totalAmount.toLocaleString('id-ID')}* (+${tokensToAdd.toLocaleString('id-ID')} Token)\nStatus: *Pending*\n\nMohon untuk segera diverifikasi melalui panel Superadmin.\nLihat bukti: ${proofUrl}`;
-                await internalSendWhatsapp(adminMessage, undefined, true);
-                
-                // Notify user
-                const userDoc = await db.collection('users').doc(uid).get();
-                const userWhatsapp = userDoc.data()?.whatsapp;
-                if (userWhatsapp) {
-                    const userMessage = `Halo *${name}*, pengajuan top up Pradana Token Anda untuk toko *${storeName}* sebesar *Rp ${totalAmount.toLocaleString('id-ID')}* telah berhasil kami terima dan sedang dalam proses verifikasi.`;
-                    const formattedPhone = formatWhatsappNumber(userWhatsapp);
-                    await internalSendWhatsapp(userMessage, formattedPhone);
-                }
-            } catch (whatsappError) {
-                console.error("Error sending top-up notifications:", whatsappError);
-                // Do not re-throw, as the main operation succeeded.
-            }
-        })();
-
-        return NextResponse.json({ success: true, id: topUpRef.id });
-
-    } catch (error) {
-        console.error('Error in submitTopUpRequest:', error);
-        return NextResponse.json({ error: (error as Error).message || 'An unknown error occurred.' }, { status: 500 });
-    }
+    return successResponse;
+  } catch (error) {
+    console.error('Error in submitTopUpRequest:', error);
+    return NextResponse.json({ error: (error as Error).message || 'An unknown error occurred.' }, { status: 500 });
+  }
 }

@@ -102,6 +102,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
         setCurrentUser(userData);
 
+        // Superadmin platform tidak terikat toko: sesi tetap sah
+        // (halaman /superadmin-qris), tanpa toko aktif.
+        if (userData.role === 'superadmin') {
+          setActiveStore(null);
+          setIsLoading(false);
+          return;
+        }
+
         let storeIdToLoad: string | undefined;
 
         if ((userData.role === 'cashier' || userData.role === 'kitchen') && userData.storeId) {

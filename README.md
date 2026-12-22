@@ -1,5 +1,65 @@
-f# Firebase Studio
+# Chika POS (Retail)
 
-This is a NextJS starter in Firebase Studio.
+POS toko retail multi-tenant (Next.js + Firebase). Alur khasnya
+**pending order**: pesanan ditahan/disiapkan (status bertahap,
+reservasi stok, DP + sisa bayar, tenggat ambil, hold dari kasir),
+baru dilunasi di kasir. Produk saudara untuk kuliner adalah
+Chika POS F&B (`chikafnbv2`, alur dapur) — positioning dan fitur
+khas keduanya tidak dicampur.
 
-To get started, take a look at src/app/page.tsx.
+## QRIS dinamis
+
+- **QRIS toko**: toko menyimpan payload QRIS statisnya di
+  Pengaturan Katalog (gambar terbaca otomatis / tempel teks,
+  auto-save, nama merchant tampil). Kasir, katalog publik, dan
+  pencatatan DP menampilkan QR nominal pas (pelunasan pending =
+  sisa bayar). Tanpa payload, jatuh kembali ke gambar QRIS statis.
+  Dana masuk langsung ke merchant toko; kasir tetap konfirmasi
+  manual. Ini bukan payment gateway.
+- **Top-up token QRIS platform**: superadmin mengisi payload QRIS
+  platform + Merchant ID GoPay di `/superadmin-qris` (tersimpan
+  server-side di `appSettings/qrisConfig`, tidak terbaca klien
+  toko). Dialog top-up menampilkan QR nominal unik; pembayaran
+  terdeteksi dari mutasi GoPay Merchant dan token bertambah
+  otomatis (approve transaksional, satu mutasi satu top-up).
+  Transfer bank + bukti + verifikasi manual tetap tersedia.
+
+### Kode unik nominal top-up (merchant GoPay yang sama)
+
+Satu merchant GoPay dipakai tiga produk, jadi rentang kode unik
+nominalnya dipisah agar mutasi tidak salah mengkredit produk lain:
+
+| Produk | Kode unik |
+|---|---|
+| MiraTrade | 1–999 |
+| Chika POS F&B | 100–999 |
+| Chika POS Retail | **7000–7999**, nominal top-up wajib kelipatan Rp10.000 (total selalu berakhir 7000–7999) |
+
+Server memilih kode dan mengunci nominal selama pengajuan pending
+(`topUpAmountLocks`).
+
+### Deteksi mutasi GoPay — jalur tidak resmi
+
+GoPay Merchant tidak menyediakan API pembayaran publik; mutasi
+dibaca memakai sesi merchant admin sendiri (login OTP SMS dari
+`/superadmin-qris`, sesi hanya di server `platformSecrets`).
+Jalur ini bisa berubah/dibatasi sewaktu-waktu. QR tampil bukan
+bukti pembayaran lunas otomatis — itu baru terbukti setelah uji
+bayar kecil sungguhan terdeteksi. Cron verifikasi:
+`GET /api/cron/verify-topups` dengan header
+`Authorization: Bearer <CRON_SECRET>`.
+
+## Pengembangan
+
+```bash
+npm install
+npm run dev
+npm run test:qris
+npm run test:topup-qris
+npm run test:catalog-order
+npm run test:pending-order
+npm run build
+```
+
+Variabel lingkungan: lihat `.env.example`. Rules Firestore/Storage
+harus di-deploy terpisah: `firebase deploy --only firestore:rules,storage`.

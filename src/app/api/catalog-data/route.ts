@@ -66,7 +66,9 @@ export async function GET(req: NextRequest) {
         name: storeData?.name,
         description: storeData?.description,
         logoUrl: storeData?.logoUrl,
-        qrisImageUrl: storeData?.qrisImageUrl, // <-- ADDED
+        qrisImageUrl: storeData?.qrisImageUrl,
+        qrisPayload: storeData?.qrisPayload,
+        qrisMerchantName: storeData?.qrisMerchantName,
         theme: storeData?.theme,
         socialLinks: storeData?.socialLinks,
         location: storeData?.location,

@@ -37,6 +37,7 @@ import Image from 'next/image';
 import { Separator } from '@/components/ui/separator';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { LoyaltyRecommendation } from '@/components/dashboard/loyalty-recommendation';
+import { QrisPaymentCode } from '@/components/qris-payment-code';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import {
   Dialog,
@@ -791,6 +792,23 @@ export default function POS({ onPrintRequest }: POSProps) {
                     <Button variant={paymentMethod === 'Card' ? 'default' : 'secondary'} onClick={() => setPaymentMethod('Card')}>Kartu</Button>
                     <Button variant={paymentMethod === 'QRIS' ? 'default' : 'secondary'} onClick={() => setPaymentMethod('QRIS')}>QRIS</Button>
                 </div>
+                {paymentMethod === 'QRIS' && cart.length > 0 && activeStore && (
+                  <div className="rounded-md border p-3">
+                    <QrisPaymentCode
+                      qrisPayload={activeStore.qrisPayload}
+                      qrisImageUrl={activeStore.qrisImageUrl}
+                      amount={activePendingOrder ? Math.max(0, totalAmount - pendingPaidAmount) : totalAmount}
+                      storeName={activeStore.name}
+                      reference={activePendingOrder?.orderCode}
+                      size={220}
+                    />
+                    <p className="mt-2 text-center text-xs text-muted-foreground">
+                      {activePendingOrder && pendingPaidAmount > 0
+                        ? 'QR sebesar sisa bayar setelah DP. Kasir tetap konfirmasi pembayaran diterima.'
+                        : 'Kasir tetap konfirmasi pembayaran diterima sebelum menyelesaikan transaksi.'}
+                    </p>
+                  </div>
+                )}
                 {!activePendingOrder && (
                   <Button
                     size="lg"

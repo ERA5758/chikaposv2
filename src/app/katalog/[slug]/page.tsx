@@ -33,6 +33,7 @@ import { Separator } from '@/components/ui/separator';
 import { Textarea } from '@/components/ui/textarea';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Label } from '@/components/ui/label';
+import { QrisPaymentCode } from '@/components/qris-payment-code';
 
 
 function NoteDialog({ open, onOpenChange, note, onSave }: { open: boolean, onOpenChange: (open: boolean) => void, note: string, onSave: (newNote: string) => void }) {
@@ -397,7 +398,7 @@ function AddressDialog({ open, onOpenChange, onSave, currentAddress, currentLat,
     );
 }
 
-function QrisPaymentDialog({ open, onOpenChange, qrisImageUrl }: { open: boolean; onOpenChange: (open: boolean) => void; qrisImageUrl: string;}) {
+function QrisPaymentDialog({ open, onOpenChange, store, amount, reference }: { open: boolean; onOpenChange: (open: boolean) => void; store: StoreType; amount: number; reference?: string; }) {
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogContent>
@@ -406,7 +407,14 @@ function QrisPaymentDialog({ open, onOpenChange, qrisImageUrl }: { open: boolean
                     <DialogDescription className="text-center">Silakan scan QR Code di bawah ini untuk membayar.</DialogDescription>
                 </DialogHeader>
                 <div className="flex flex-col items-center justify-center py-4 gap-4">
-                    <Image src={qrisImageUrl} alt="QRIS Payment" width={250} height={250} className="rounded-md border p-1" />
+                    <QrisPaymentCode
+                        qrisPayload={store.qrisPayload}
+                        qrisImageUrl={store.qrisImageUrl}
+                        amount={amount}
+                        storeName={store.name}
+                        reference={reference}
+                        size={250}
+                    />
                     <Alert>
                         <QrCode className="h-4 w-4" />
                         <AlertTitle>Penting!</AlertTitle>
@@ -735,7 +743,7 @@ export default function CatalogPage() {
                 localStorage.setItem(activeOrderKey, JSON.stringify(newOrder));
             }
             
-            if (paymentMethod === 'QRIS' && store.qrisImageUrl) {
+            if (paymentMethod === 'QRIS' && (store.qrisPayload || store.qrisImageUrl)) {
                 setIsQrisDialogOpen(true);
             } else {
                  toast({
@@ -1083,8 +1091,8 @@ export default function CatalogPage() {
                                 </Label>
                             </div>
                              <div>
-                                <RadioGroupItem value="QRIS" id="qris" className="peer sr-only" disabled={!store.qrisImageUrl} />
-                                <Label htmlFor="qris" className={cn("flex flex-col items-center justify-between rounded-md border-2 border-muted bg-popover p-4", store.qrisImageUrl ? "hover:bg-accent hover:text-accent-foreground peer-data-[state=checked]:border-primary [&:has([data-state=checked])]:border-primary" : "opacity-50 cursor-not-allowed")}>
+                                <RadioGroupItem value="QRIS" id="qris" className="peer sr-only" disabled={!store.qrisPayload && !store.qrisImageUrl} />
+                                <Label htmlFor="qris" className={cn("flex flex-col items-center justify-between rounded-md border-2 border-muted bg-popover p-4", (store.qrisPayload || store.qrisImageUrl) ? "hover:bg-accent hover:text-accent-foreground peer-data-[state=checked]:border-primary [&:has([data-state=checked])]:border-primary" : "opacity-50 cursor-not-allowed")}>
                                      <QrCode className="mb-3 h-6 w-6" />
                                     QRIS
                                 </Label>
@@ -1159,11 +1167,13 @@ export default function CatalogPage() {
             />
         )}
         
-        {store?.qrisImageUrl && (
+        {store && (store.qrisPayload || store.qrisImageUrl) && (
             <QrisPaymentDialog
                 open={isQrisDialogOpen}
                 onOpenChange={setIsQrisDialogOpen}
-                qrisImageUrl={store.qrisImageUrl}
+                store={store}
+                amount={activeOrder ? Math.max(0, activeOrder.totalAmount - (activeOrder.paidAmount ?? 0)) : totalAmount}
+                reference={activeOrder?.orderCode}
             />
         )}
         

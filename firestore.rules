@@ -123,12 +123,30 @@ service cloud.firestore {
     // ---- Pengaturan platform ----
     // Pengguna login boleh membaca (mis. info rekening tujuan top-up),
     // hanya superadmin yang boleh mengubah. Dokumen whatsappConfig
-    // berisi device ID WhatsApp: hanya server (Admin SDK) dan
-    // superadmin, tidak pernah dibaca klien toko.
+    // (device ID WhatsApp) dan qrisConfig (payload QRIS platform +
+    // Merchant ID GoPay) hanya server (Admin SDK) dan superadmin,
+    // tidak pernah dibaca klien toko; payload QRIS platform diambil
+    // lewat API /api/platform-qris tanpa Merchant ID.
     match /appSettings/{documentId} {
       allow get: if isSuperAdmin() ||
-        (isActiveUser() && documentId != 'whatsappConfig');
+        (isActiveUser() && documentId != 'whatsappConfig' && documentId != 'qrisConfig');
       allow list, create, update, delete: if isSuperAdmin();
+    }
+
+    // Sesi GoPay Merchant, klaim mutasi, kunci nominal unik top-up,
+    // dan audit superadmin: hanya server (Admin SDK).
+    match /platformSecrets/{documentId} {
+      allow read, write: if false;
+    }
+    match /qrisMutationClaims/{documentId} {
+      allow read, write: if false;
+    }
+    match /topUpAmountLocks/{documentId} {
+      allow read, write: if false;
+    }
+    match /superadminAuditLogs/{documentId} {
+      allow read: if isSuperAdmin();
+      allow write: if false;
     }
 
     match /platform/{documentId} {

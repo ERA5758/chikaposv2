@@ -20,6 +20,9 @@ import { QrCodeDialog } from '@/components/dashboard/QrCodeDialog';
 import { Input } from '@/components/ui/input';
 import Image from 'next/image';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
+import { Textarea } from '@/components/ui/textarea';
+import { isValidQrisPayload, parseQrisInfo } from '@/lib/qris';
+import { decodeQrisImage } from '@/lib/qris-image';
 
 const features = [
   "Tampilan menu modern & profesional yang bisa diakses dari mana saja.",
@@ -38,6 +41,7 @@ export default function CatalogSettings() {
   const [qrisImageFile, setQrisImageFile] = React.useState<File | null>(null);
   const [qrisImagePreview, setQrisImagePreview] = React.useState<string | null>(activeStore?.qrisImageUrl || null);
   const [isSavingQris, setIsSavingQris] = React.useState(false);
+  const [qrisPayloadText, setQrisPayloadText] = React.useState(activeStore?.qrisPayload || '');
   const fileInputRef = React.useRef<HTMLInputElement>(null);
 
   React.useEffect(() => {
@@ -133,11 +137,38 @@ export default function CatalogSettings() {
     }
   };
   
-  const handleQrisFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // Payload QRIS statis toko disimpan langsung (auto-save) agar
+  // kasir/katalog bisa membuat QR dinamis nominal pas. Gambar QRIS
+  // tetap disimpan sebagai fallback tampilan.
+  const saveQrisPayload = async (payload: string) => {
+    if (!activeStore) return;
+    const clean = payload.trim();
+    if (clean && !isValidQrisPayload(clean)) {
+      toast({ variant: 'destructive', title: 'Payload QRIS Tidak Sah', description: 'Struktur/CRC payload tidak cocok. Periksa kembali gambar/teks QRIS-nya.' });
+      return;
+    }
+    const merchantName = clean ? parseQrisInfo(clean)?.merchantName || '' : '';
+    await updateDoc(doc(db, 'stores', activeStore.id), { qrisPayload: clean, qrisMerchantName: merchantName });
+    updateActiveStore({ qrisPayload: clean, qrisMerchantName: merchantName });
+    setQrisPayloadText(clean);
+    toast({ title: 'QRIS Dinamis Aktif', description: merchantName ? `Nominal otomatis terisi untuk ${merchantName}.` : 'Payload QRIS tersimpan.' });
+  };
+
+  const handleQrisFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
       const file = e.target.files[0];
       setQrisImageFile(file);
       setQrisImagePreview(URL.createObjectURL(file));
+      // Baca payload dari gambar dan simpan langsung; unggah gambar
+      // fallback tetap lewat tombol Simpan QRIS.
+      const decoded = await decodeQrisImage(file);
+      if (decoded) {
+        try { await saveQrisPayload(decoded); } catch (err) {
+          toast({ variant: 'destructive', title: 'Gagal Menyimpan Payload QRIS', description: (err as Error).message });
+        }
+      } else {
+        toast({ title: 'Payload Tidak Terbaca', description: 'Gambar tetap bisa disimpan sebagai QRIS statis, atau tempel payload teksnya di bawah.' });
+      }
     }
   };
 
@@ -288,8 +319,24 @@ export default function CatalogSettings() {
                     </Button>
                     <Button className="w-full" onClick={handleSaveQris} disabled={isSavingQris || !qrisImageFile}>
                         {isSavingQris ? <Loader className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
-                        Simpan QRIS
+                        Simpan Gambar QRIS (Fallback)
                     </Button>
+                    <div className="space-y-2">
+                        <p className="text-sm text-muted-foreground">
+                            Payload QRIS terbaca otomatis dari gambar dan tersimpan langsung, sehingga kasir &amp; katalog menampilkan QR dengan nominal pas.
+                            {activeStore?.qrisMerchantName ? <> Merchant terdaftar: <span className="font-semibold text-foreground">{activeStore.qrisMerchantName}</span>.</> : null}
+                        </p>
+                        <Textarea
+                            placeholder="Atau tempel payload teks QRIS statis toko di sini"
+                            value={qrisPayloadText}
+                            onChange={(e) => setQrisPayloadText(e.target.value)}
+                            rows={3}
+                            className="font-mono text-xs"
+                        />
+                        <Button variant="secondary" className="w-full" onClick={() => saveQrisPayload(qrisPayloadText).catch((err) => toast({ variant: 'destructive', title: 'Gagal Menyimpan', description: (err as Error).message }))}>
+                            Simpan Payload QRIS
+                        </Button>
+                    </div>
                  </div>
             </CardContent>
         </Card>
