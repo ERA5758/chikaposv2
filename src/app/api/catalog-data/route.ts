@@ -40,10 +40,19 @@ export async function GET(req: NextRequest) {
 
     const [productsSnapshot, promotionsSnapshot] = await Promise.all([productsPromise, promotionsPromise]);
       
-    const products = productsSnapshot.docs.map(doc => ({
-      id: doc.id,
-      ...doc.data(),
-    }));
+    // Katalog menampilkan stok TERSEDIA (fisik - reservasi pending
+    // aktif) agar pelanggan tidak memesan unit yang sudah ditahan.
+    const products = productsSnapshot.docs.map(doc => {
+      const data = doc.data();
+      const stock = typeof data.stock === 'number' ? data.stock : 0;
+      const reserved = typeof data.reservedStock === 'number' ? data.reservedStock : 0;
+      return {
+        id: doc.id,
+        ...data,
+        stock: Math.max(0, stock - reserved),
+        reservedStock: reserved,
+      };
+    });
 
     const promotions = promotionsSnapshot.docs.map(doc => ({
         id: doc.id,

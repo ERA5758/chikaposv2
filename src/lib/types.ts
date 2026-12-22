@@ -58,6 +58,8 @@ export type Store = {
   logoUrl?: string;
   description?: string;
   qrisImageUrl?: string;
+  // Tenggat ambil pending order (hari); kosong = default 3 hari.
+  pendingOrderExpiryDays?: number;
 };
 
 export type UserRole = 'admin' | 'cashier' | 'superadmin' | 'kitchen';
@@ -78,6 +80,8 @@ export type Product = {
   category: ProductCategory;
   description?: string;
   stock: number;
+  // Unit yang ditahan pending order aktif; tersedia = stock - reservedStock.
+  reservedStock?: number;
   price: number;
   costPrice: number;
   supplierId: string;
@@ -123,6 +127,14 @@ export type Transaction = {
   pointsEarned: number;
   pointsRedeemed: number;
   items: TransactionItem[];
+  // Pelunasan pending order: totalAmount tetap nilai penuh transaksi
+  // (pendapatan/token/poin dihitung sekali dari total), DP yang sudah
+  // diterima sebelumnya dan sisa yang dibayar saat pelunasan dicatat
+  // terpisah agar tidak dobel hitung.
+  pendingOrderId?: string;
+  pendingOrderCode?: string;
+  downPaymentAmount?: number;
+  settlementAmount?: number;
   tableId?: string; // Optional table reference
   status: TransactionStatus;
   generatedFollowUpText?: string;
@@ -151,6 +163,31 @@ export type OrderPayload = {
     notes?: string;
 };
 
+export type PendingOrderStatus =
+  | 'Baru'
+  | 'Disiapkan'
+  | 'Siap Diambil'
+  | 'Siap Dikirim'
+  | 'Selesai'
+  | 'Batal'
+  | 'Kedaluwarsa';
+
+export type PendingStatusHistoryEntry = {
+  status: PendingOrderStatus;
+  at: string; // ISO 8601
+  byUid?: string;
+  byName?: string;
+  note?: string;
+};
+
+export type PendingDownPayment = {
+  amount: number;
+  method: 'Cash' | 'Card' | 'QRIS' | 'Transfer';
+  at: string; // ISO 8601
+  byUid: string;
+  byName: string;
+};
+
 export type PendingOrder = {
   id: string;
   storeId: string;
@@ -163,8 +200,27 @@ export type PendingOrder = {
   deliveryMethod: 'Ambil Sendiri' | 'Dikirim Toko';
   paymentMethod: 'Bayar di Kasir' | 'QRIS';
   notes?: string;
-  status: 'Baru';
+  status: PendingOrderStatus;
   createdAt: string; // ISO 8601
+  // Sprint pending order matang. Semua opsional agar pending lama
+  // (status 'Baru' tanpa field ini) tetap terbaca.
+  source?: 'katalog' | 'kasir';
+  orderCode?: string;
+  // Hash token status pelanggan; token aslinya hanya dipegang pelanggan.
+  statusTokenHash?: string;
+  expiresAt?: string; // ISO 8601 tenggat ambil
+  statusHistory?: PendingStatusHistoryEntry[];
+  cancelReason?: string;
+  downPayments?: PendingDownPayment[];
+  paidAmount?: number;
+  stockReserved?: boolean;
+  claimedBy?: string;
+  claimedByName?: string;
+  claimedAt?: string;
+  completedTransactionId?: string;
+  createdByUid?: string;
+  createdByName?: string;
+  updatedAt?: string;
 };
 
 export type RedemptionOption = {

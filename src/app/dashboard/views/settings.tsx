@@ -119,6 +119,7 @@ export default function Settings() {
   const [financialSettings, setFinancialSettings] = React.useState<FinancialSettings | null>(null);
   const [notificationSettings, setNotificationSettings] = React.useState<NotificationSettings | null>(null);
   const [businessDescription, setBusinessDescription] = React.useState('');
+  const [pendingExpiryDays, setPendingExpiryDays] = React.useState(3);
   
   const [showCurrentPassword, setShowCurrentPassword] = React.useState(false);
   const [showNewPassword, setShowNewPassword] = React.useState(false);
@@ -136,6 +137,7 @@ export default function Settings() {
         setBusinessDescription(activeStore.businessDescription || '');
         setNotificationSettings(activeStore.notificationSettings || { dailySummaryEnabled: true });
         setFinancialSettings(activeStore.financialSettings || { taxPercentage: 0, serviceFeePercentage: 0 });
+        setPendingExpiryDays(activeStore.pendingOrderExpiryDays ?? 3);
     }
   }, [activeStore]);
 
@@ -203,6 +205,7 @@ export default function Settings() {
             businessDescription: businessDescription,
             notificationSettings: notificationSettings,
             financialSettings: financialSettings,
+            pendingOrderExpiryDays: Math.min(30, Math.max(1, Math.floor(pendingExpiryDays) || 3)),
         };
         await setDoc(storeRef, updates, { merge: true });
   
@@ -367,6 +370,18 @@ export default function Settings() {
                             onChange={(e) => setFinancialSettings(s => s ? { ...s, serviceFeePercentage: parseFloat(e.target.value) || 0 } : null)}
                           />
                         </div>
+                    </div>
+                    <div className="space-y-2">
+                        <Label htmlFor='pending-expiry'>Tenggat Ambil Pending Order (hari)</Label>
+                        <Input
+                          id='pending-expiry'
+                          type='number'
+                          min={1}
+                          max={30}
+                          value={pendingExpiryDays}
+                          onChange={(e) => setPendingExpiryDays(parseInt(e.target.value) || 3)}
+                        />
+                        <p className="text-xs text-muted-foreground">Pesanan tertunda yang melewati tenggat ini kedaluwarsa otomatis dan reservasi stoknya dilepas.</p>
                     </div>
                     <div className="space-y-2">
                         <Label>Gender Suara Panggilan</Label>

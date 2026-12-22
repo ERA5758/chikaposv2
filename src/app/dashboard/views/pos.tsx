@@ -31,6 +31,7 @@ import {
   ClipboardCheck,
   HandCoins,
   MessageSquare,
+  PauseCircle,
 } from 'lucide-react';
 import Image from 'next/image';
 import { Separator } from '@/components/ui/separator';
@@ -63,8 +64,8 @@ import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { Label } from '@/components/ui/label';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { db, auth } from '@/lib/firebase';
-import { collection, doc, runTransaction, increment, serverTimestamp, getDoc, deleteDoc } from 'firebase/firestore';
+import { availableStock, paidAmountOf, remainingAmountOf } from '@/lib/pending-order';
+import { createHoldOrder, pendingOrderAction, posCheckout } from '@/lib/pending-order-client';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useAuth } from '@/contexts/auth-context';
 import { useDashboard } from '@/contexts/dashboard-context';
@@ -132,9 +133,34 @@ export default function POS({ onPrintRequest }: POSProps) {
   const [pointsToRedeem, setPointsToRedeem] = React.useState(0);
   const [isCheckoutConfirmationOpen, setIsCheckoutConfirmationOpen] = React.useState(false);
   const [noteProduct, setNoteProduct] = React.useState<CartItem | null>(null);
+  const [isHoldDialogOpen, setIsHoldDialogOpen] = React.useState(false);
+  const [holdName, setHoldName] = React.useState('');
+  const [holdPhone, setHoldPhone] = React.useState('');
+  const [holdDelivery, setHoldDelivery] = React.useState<'Ambil Sendiri' | 'Dikirim Toko'>('Ambil Sendiri');
+  const [holdNotes, setHoldNotes] = React.useState('');
+  const [holdExpiryDays, setHoldExpiryDays] = React.useState('3');
+  const [isHolding, setIsHolding] = React.useState(false);
 
   // This ref helps us track if we've already loaded a pending order
   const processedPendingOrderId = React.useRef<string | null>(null);
+  const pendingOrderIdParam = searchParams.get('pendingOrderId');
+  const activePendingOrder = pendingOrderIdParam
+    ? dashboardData.pendingOrders.find(p => p.id === pendingOrderIdParam)
+    : undefined;
+  const pendingPaidAmount = activePendingOrder ? paidAmountOf(activePendingOrder) : 0;
+
+  // Stok yang boleh masuk keranjang: tersedia (fisik - reservasi),
+  // ditambah reservasi milik pending yang sedang dilunasi ini.
+  const cartStockLimit = React.useCallback((product: Product) => {
+    let limit = availableStock(product);
+    if (activePendingOrder?.stockReserved) {
+      const pendingQty = activePendingOrder.items
+        .filter(i => i.productId === product.id)
+        .reduce((sum, i) => sum + i.quantity, 0);
+      limit += Math.min(product.reservedStock ?? 0, pendingQty);
+    }
+    return limit;
+  }, [activePendingOrder]);
   
   // Effect to load pending order if ID is present in URL
   React.useEffect(() => {
@@ -143,6 +169,15 @@ export default function POS({ onPrintRequest }: POSProps) {
     
     // Only process if the order exists and hasn't been processed yet
     if (order && processedPendingOrderId.current !== pendingOrderId) {
+        // Klaim transaksional: kasir kedua yang membuka pesanan yang
+        // sama ditolak server.
+        pendingOrderAction(order.id, { action: 'claim' }).catch((error) => {
+            toast({
+                variant: 'destructive',
+                title: 'Pesanan Sedang Diproses Kasir Lain',
+                description: (error as Error).message,
+            });
+        });
         setCart(order.items);
         setSelectedCustomer(order.customer);
         toast({
@@ -161,7 +196,7 @@ export default function POS({ onPrintRequest }: POSProps) {
 
   const addToCart = (product: Product) => {
     if (!activeStore) return;
-    const stockInStore = product.stock;
+    const stockInStore = cartStockLimit(product);
 
     if (stockInStore === 0) {
       toast({
@@ -211,7 +246,7 @@ export default function POS({ onPrintRequest }: POSProps) {
     if (!activeStore) return;
 
     const product = products.find(p => p.id === productId);
-    const stockInStore = product?.stock || 0;
+    const stockInStore = product ? cartStockLimit(product) : 0;
 
     if (product && quantity > stockInStore) {
       toast({
@@ -335,10 +370,9 @@ export default function POS({ onPrintRequest }: POSProps) {
       return;
     }
     if (!currentUser || !activeStore) {
-      toast({ variant: 'destructive', title: 'Sesi atau Meja Tidak Valid', description: 'Data staff, toko, atau meja tidak ditemukan.' });
+      toast({ variant: 'destructive', title: 'Sesi Tidak Valid', description: 'Data staff atau toko tidak ditemukan.' });
       return;
     }
-
     if (pradanaTokenBalance < transactionFee) {
       toast({
         variant: 'destructive',
@@ -349,123 +383,78 @@ export default function POS({ onPrintRequest }: POSProps) {
     }
 
     setIsProcessingCheckout(true);
-
-    const storeId = activeStore.id;
-    const pendingOrderId = searchParams.get('pendingOrderId');
-
     try {
-      let finalTransactionData: Transaction | null = null;
-      
-      await runTransaction(db, async (transaction) => {
-
-        const storeRef = doc(db, 'stores', storeId);
-        const storeDoc = await transaction.get(storeRef);
-        if (!storeDoc.exists()) {
-          throw new Error("Toko tidak ditemukan.");
-        }
-        const storeData = storeDoc.data();
-
-        const productReads = cart
-          .filter(item => !item.productId.startsWith('manual-'))
-          .map(item => ({
-            ref: doc(db, 'stores', storeId, 'products', item.productId),
-            item: item,
-          }));
-
-        const customerRef = selectedCustomer ? doc(db, 'stores', storeId, 'customers', selectedCustomer.id) : null;
-
-        const productDocs = await Promise.all(productReads.map(p => transaction.get(p.ref)));
-        const customerDoc = customerRef ? await transaction.get(customerRef) : null;
-
-        const currentCounter = storeData.transactionCounter || 0;
-        const newReceiptNumber = currentCounter + 1;
-        const isFirstTransaction = currentCounter === 0;
-
-        const updatesForStore: { [key: string]: unknown } = {
-          transactionCounter: increment(1)
-        };
-        if (isFirstTransaction) {
-          updatesForStore.firstTransactionDate = new Date().toISOString();
-        }
-
-        const currentTokenBalance = storeData.pradanaTokenBalance || 0;
-        if (currentTokenBalance < transactionFee) {
-          throw new Error(`Saldo Token Toko Tidak Cukup. Sisa: ${currentTokenBalance.toFixed(2)}, Dibutuhkan: ${transactionFee.toFixed(2)}`);
-        }
-        updatesForStore.pradanaTokenBalance = increment(-transactionFee);
-        transaction.update(storeRef, updatesForStore);
-
-        for (let i = 0; i < productDocs.length; i++) {
-          const productDoc = productDocs[i];
-          const { item } = productReads[i];
-
-          if (!productDoc.exists()) throw new Error(`Produk ${item.productName} tidak ditemukan.`);
-
-          const currentStock = productDoc.data().stock || 0;
-          if (currentStock < item.quantity) throw new Error(`Stok tidak cukup untuk ${item.productName}. Sisa ${currentStock}.`);
-
-          transaction.update(productDoc.ref, { stock: increment(-item.quantity) });
-        }
-
-        if (selectedCustomer && customerDoc?.exists() && pointSettings) {
-          const earnedPoints = Math.floor(totalAmount / pointSettings.rpPerPoint);
-          const customerPoints = customerDoc.data()?.loyaltyPoints || 0;
-          const newPoints = customerPoints + earnedPoints - pointsToRedeem;
-          transaction.update(customerDoc.ref, { loyaltyPoints: newPoints });
-        }
-
-        const newTransactionRef = doc(collection(db, 'stores', storeId, 'transactions'));
-        const transactionData: Transaction = {
-          id: newTransactionRef.id,
-          receiptNumber: newReceiptNumber,
-          storeId: activeStore.id,
-          customerId: selectedCustomer?.id || 'N/A',
-          customerName: selectedCustomer?.name || 'Guest',
-          staffId: currentUser.id,
-          createdAt: new Date().toISOString(),
-          subtotal: subtotal,
-          discountAmount: discountAmount,
-          taxAmount: taxAmount,
-          serviceFeeAmount: serviceFeeAmount,
-          totalAmount: totalAmount,
-          paymentMethod: paymentMethod,
-          pointsEarned: pointsEarned,
-          pointsRedeemed: pointsToRedeem,
-          items: cart,
-          status: 'Selesai Dibayar',
-        };
-        transaction.set(newTransactionRef, transactionData);
-        
-        // If this was a pending order, delete it
-        if (pendingOrderId) {
-            const pendingOrderRef = doc(db, "pendingOrders", pendingOrderId);
-            transaction.delete(pendingOrderRef);
-        }
-
-        finalTransactionData = transactionData;
+      // Checkout di server: harga/stok/token/poin dihitung ulang,
+      // pelunasan pending atomik dengan pelepasan reservasi dan
+      // status Selesai. DP tidak dihitung ulang sebagai pendapatan.
+      const result = await posCheckout({
+        storeId: activeStore.id,
+        cart: cart.map(item => ({ productId: item.productId, quantity: item.quantity, notes: item.notes })),
+        customerId: selectedCustomer?.id,
+        customerName: selectedCustomer?.name,
+        discountType,
+        discountValue,
+        pointsToRedeem,
+        paymentMethod,
+        pendingOrderId: pendingOrderIdParam ?? undefined,
       });
-
-      toast({ title: "Transaksi Berhasil!", description: "Transaksi telah disimpan dan stok produk diperbarui." });
-
-      if (finalTransactionData) {
-        onPrintRequest(finalTransactionData);
-      }
-
+      const finalTransactionData = result.transaction as Transaction;
+      toast({
+        title: "Transaksi Berhasil!",
+        description: activePendingOrder
+          ? `Pesanan ${activePendingOrder.orderCode ?? ''} lunas. Sisa yang dibayar Rp ${(finalTransactionData.settlementAmount ?? totalAmount).toLocaleString('id-ID')}.`
+          : "Transaksi telah disimpan dan stok produk diperbarui.",
+      });
+      onPrintRequest(finalTransactionData);
       refreshPradanaTokenBalance();
       setCart([]);
       setDiscountValue(0);
       setPointsToRedeem(0);
       setSelectedCustomer(undefined);
+      processedPendingOrderId.current = null;
       refreshData();
-      
       router.push('/dashboard?view=transactions');
-
     } catch (error) {
       console.error("Checkout failed:", error);
-      const errorMessage = error instanceof Error ? error.message : "Terjadi kesalahan yang tidak diketahui.";
-      toast({ variant: 'destructive', title: 'Checkout Gagal', description: errorMessage });
+      toast({ variant: 'destructive', title: 'Checkout Gagal', description: (error as Error).message });
     } finally {
       setIsProcessingCheckout(false);
+    }
+  }
+
+  const handleHoldOrder = async () => {
+    if (!activeStore || cart.length === 0) return;
+    const name = (holdName || selectedCustomer?.name || '').trim();
+    const phone = (holdPhone || selectedCustomer?.phone || '').trim();
+    if (!name || !phone) {
+      toast({ variant: 'destructive', title: 'Nama dan No. WhatsApp wajib diisi untuk hold order.' });
+      return;
+    }
+    setIsHolding(true);
+    try {
+      const result = await createHoldOrder({
+        storeId: activeStore.id,
+        customer: { name, phone, address: selectedCustomer?.address },
+        cart: cart.map(item => ({ productId: item.productId, quantity: item.quantity, notes: item.notes })),
+        deliveryMethod: holdDelivery,
+        notes: holdNotes,
+        expiryDays: Number(holdExpiryDays) || undefined,
+      });
+      toast({
+        title: `Pesanan ditahan (${result.orderCode})`,
+        description: `Stok direservasi sampai ${new Date(result.expiresAt).toLocaleDateString('id-ID')}. Muncul di daftar Pesanan Tertunda.`,
+      });
+      setIsHoldDialogOpen(false);
+      setCart([]);
+      setDiscountValue(0);
+      setPointsToRedeem(0);
+      setSelectedCustomer(undefined);
+      setHoldName(''); setHoldPhone(''); setHoldNotes('');
+      refreshData();
+    } catch (error) {
+      toast({ variant: 'destructive', title: 'Gagal Menahan Pesanan', description: (error as Error).message });
+    } finally {
+      setIsHolding(false);
     }
   }
 
@@ -503,7 +492,7 @@ export default function POS({ onPrintRequest }: POSProps) {
                       <Skeleton key={i} className="aspect-square w-full rounded-lg" />
                     ))
                   ) : filteredProducts.map((product) => {
-                    const stockInStore = product.stock;
+                    const stockInStore = cartStockLimit(product);
                     const isOutOfStock = stockInStore === 0;
                     return (
                       <Card
@@ -548,10 +537,21 @@ export default function POS({ onPrintRequest }: POSProps) {
           <Card>
             <CardHeader>
               <CardTitle className="font-headline tracking-wider">
-                Pesanan Baru
+                {activePendingOrder ? `Pelunasan ${activePendingOrder.orderCode ?? 'Pesanan Tertunda'}` : 'Pesanan Baru'}
               </CardTitle>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
+              {activePendingOrder && (
+                <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm space-y-1">
+                  <p className="font-semibold">Pending order {activePendingOrder.orderCode} • {activePendingOrder.status}</p>
+                  <p>Total pesanan Rp {activePendingOrder.totalAmount.toLocaleString('id-ID')}
+                    {pendingPaidAmount > 0 && <> • DP sudah masuk Rp {pendingPaidAmount.toLocaleString('id-ID')} • <span className="font-semibold">Sisa Rp {remainingAmountOf(activePendingOrder).toLocaleString('id-ID')}</span></>}
+                  </p>
+                  {activePendingOrder.expiresAt && (
+                    <p className="text-muted-foreground">Tenggat ambil {new Date(activePendingOrder.expiresAt).toLocaleString('id-ID')}</p>
+                  )}
+                </div>
+              )}
               <div className="grid grid-cols-1 gap-2">
                 <div className="flex items-center gap-2">
                   <Combobox
@@ -767,6 +767,18 @@ export default function POS({ onPrintRequest }: POSProps) {
                   <span>Total</span>
                   <span>Rp {totalAmount.toLocaleString('id-ID')}</span>
                 </div>
+                {activePendingOrder && pendingPaidAmount > 0 && (
+                  <>
+                    <div className="flex justify-between text-sm text-emerald-700">
+                      <span>Sudah dibayar (DP)</span>
+                      <span>- Rp {pendingPaidAmount.toLocaleString('id-ID')}</span>
+                    </div>
+                    <div className="flex justify-between text-base font-bold">
+                      <span>Dibayar Sekarang (Sisa)</span>
+                      <span>Rp {Math.max(0, totalAmount - pendingPaidAmount).toLocaleString('id-ID')}</span>
+                    </div>
+                  </>
+                )}
               </div>
 
               {selectedCustomer && cart.length > 0 && feeSettings && (
@@ -779,6 +791,22 @@ export default function POS({ onPrintRequest }: POSProps) {
                     <Button variant={paymentMethod === 'Card' ? 'default' : 'secondary'} onClick={() => setPaymentMethod('Card')}>Kartu</Button>
                     <Button variant={paymentMethod === 'QRIS' ? 'default' : 'secondary'} onClick={() => setPaymentMethod('QRIS')}>QRIS</Button>
                 </div>
+                {!activePendingOrder && (
+                  <Button
+                    size="lg"
+                    variant="secondary"
+                    className="w-full"
+                    onClick={() => {
+                      setHoldName(selectedCustomer?.name ?? '');
+                      setHoldPhone(selectedCustomer?.phone ?? '');
+                      setIsHoldDialogOpen(true);
+                    }}
+                    disabled={isProcessingCheckout || cart.length === 0}
+                  >
+                    <PauseCircle className="mr-2 h-5 w-5"/>
+                    Tahan Pesanan (Pending Order)
+                  </Button>
+                )}
                 <Button 
                     size="lg" 
                     className="w-full font-headline text-lg tracking-wider" 
@@ -794,6 +822,45 @@ export default function POS({ onPrintRequest }: POSProps) {
           </Card>
         </div>
       </div>
+
+      <Dialog open={isHoldDialogOpen} onOpenChange={setIsHoldDialogOpen}>
+        <DialogContent className="sm:max-w-[425px]">
+          <DialogHeader>
+            <DialogTitle>Tahan Pesanan</DialogTitle>
+            <DialogDescription>
+              Keranjang disimpan sebagai pending order, stok direservasi, dan muncul di daftar
+              Pesanan Tertunda untuk dilunasi nanti.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <Label htmlFor="hold-name">Nama pelanggan</Label>
+              <Input id="hold-name" value={holdName} onChange={(e) => setHoldName(e.target.value)} />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="hold-phone">No. WhatsApp</Label>
+              <Input id="hold-phone" inputMode="tel" value={holdPhone} onChange={(e) => setHoldPhone(e.target.value)} />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <Button type="button" variant={holdDelivery === 'Ambil Sendiri' ? 'default' : 'secondary'} onClick={() => setHoldDelivery('Ambil Sendiri')}>Ambil Sendiri</Button>
+              <Button type="button" variant={holdDelivery === 'Dikirim Toko' ? 'default' : 'secondary'} onClick={() => setHoldDelivery('Dikirim Toko')}>Dikirim Toko</Button>
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="hold-expiry">Tenggat ambil (hari)</Label>
+              <Input id="hold-expiry" type="number" min={1} max={30} value={holdExpiryDays} onChange={(e) => setHoldExpiryDays(e.target.value)} />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="hold-notes">Catatan</Label>
+              <Textarea id="hold-notes" value={holdNotes} onChange={(e) => setHoldNotes(e.target.value)} placeholder="mis. diambil besok sore" />
+            </div>
+            <p className="text-sm text-muted-foreground">Subtotal barang: Rp {subtotal.toLocaleString('id-ID')} (pajak/biaya layanan dihitung server; diskon/poin diterapkan saat pelunasan)</p>
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setIsHoldDialogOpen(false)}>Batal</Button>
+            <Button disabled={isHolding} onClick={handleHoldOrder}>Tahan Pesanan</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={isScannerOpen} onOpenChange={setIsScannerOpen}>
         <DialogContent className="sm:max-w-[425px] md:max-w-lg">

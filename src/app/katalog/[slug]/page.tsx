@@ -283,13 +283,26 @@ function PromotionSection({ promotions }: { promotions: RedemptionOption[] }) {
 }
 
 function OrderStatusCard({ order, onComplete }: { order: PendingOrder, onComplete: () => void }) {
+    const statusText: Record<string, string> = {
+        'Baru': 'Pesanan diterima, menunggu diproses toko.',
+        'Disiapkan': 'Pesanan Anda sedang disiapkan.',
+        'Siap Diambil': 'Pesanan siap diambil di toko.',
+        'Siap Dikirim': 'Pesanan siap dikirim oleh toko.',
+        'Selesai': 'Pesanan selesai. Terima kasih!',
+        'Batal': 'Pesanan dibatalkan oleh toko.',
+        'Kedaluwarsa': 'Pesanan melewati tenggat ambil dan dibatalkan otomatis.',
+    };
+    const paid = order.paidAmount ?? 0;
+    const remaining = Math.max(0, order.totalAmount - paid);
+    const isFinal = order.status === 'Selesai' || order.status === 'Batal' || order.status === 'Kedaluwarsa';
     return (
         <Card className="mb-8 bg-amber-500/10 border-amber-500/30">
             <CardHeader>
                 <CardTitle className="flex items-center gap-2 text-amber-700">
-                    <Loader className="animate-spin"/> Pesanan Anda Sedang Diproses
+                    {!isFinal && <Loader className="animate-spin"/>}
+                    {order.orderCode ? `Pesanan ${order.orderCode}: ` : 'Pesanan Anda: '}{order.status}
                 </CardTitle>
-                <CardDescription>Pesanan Anda telah diterima oleh kasir. Mohon tunggu notifikasi selanjutnya.</CardDescription>
+                <CardDescription>{statusText[order.status] ?? 'Status pesanan Anda.'}</CardDescription>
             </CardHeader>
             <CardContent>
                 <div className="space-y-2">
@@ -308,6 +321,26 @@ function OrderStatusCard({ order, onComplete }: { order: PendingOrder, onComplet
                         <span>Total</span>
                         <span>Rp {order.totalAmount.toLocaleString('id-ID')}</span>
                     </div>
+                    {paid > 0 && (
+                        <>
+                            <div className="flex justify-between text-sm text-emerald-700">
+                                <span>Sudah dibayar (DP)</span>
+                                <span>Rp {paid.toLocaleString('id-ID')}</span>
+                            </div>
+                            <div className="flex justify-between text-sm font-semibold">
+                                <span>Sisa bayar</span>
+                                <span>Rp {remaining.toLocaleString('id-ID')}</span>
+                            </div>
+                        </>
+                    )}
+                    {order.expiresAt && !isFinal && (
+                        <p className="text-xs text-muted-foreground">
+                            Tenggat ambil: {new Date(order.expiresAt).toLocaleString('id-ID')}
+                        </p>
+                    )}
+                    {order.status === 'Batal' && order.cancelReason && (
+                        <p className="text-sm text-destructive">Alasan: {order.cancelReason}</p>
+                    )}
                 </div>
             </CardContent>
             <CardFooter>
@@ -421,7 +454,7 @@ export default function CatalogPage() {
     const sessionKey = `chika-customer-session-${slug}`;
     
     // --- Order Status State ---
-    const [activeOrder, setActiveOrder] = React.useState<PendingOrder | null>(null);
+    const [activeOrder, setActiveOrder] = React.useState<(PendingOrder & { statusToken?: string }) | null>(null);
     const activeOrderKey = `chika-active-order-${slug}`;
 
     // --- Delivery Method & Address ---
@@ -451,6 +484,45 @@ export default function CatalogPage() {
             }
         }
     }, [sessionKey, activeOrderKey]);
+
+    // Status pesanan terkini dari server (token acak milik pelanggan),
+    // menggantikan status statis localStorage. Polling 15 detik.
+    React.useEffect(() => {
+        if (!activeOrder?.id || !activeOrder?.statusToken) return;
+        let cancelled = false;
+        const fetchStatus = async () => {
+            try {
+                const response = await fetch('/api/catalog/order-status', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ orderId: activeOrder.id, token: activeOrder.statusToken }),
+                });
+                if (!response.ok || cancelled) return;
+                const data = await response.json();
+                setActiveOrder(prev => {
+                    if (!prev || prev.id !== data.orderId) return prev;
+                    const next = {
+                        ...prev,
+                        status: data.status,
+                        orderCode: data.orderCode ?? prev.orderCode,
+                        items: data.items ?? prev.items,
+                        totalAmount: data.totalAmount ?? prev.totalAmount,
+                        paidAmount: data.paidAmount ?? 0,
+                        expiresAt: data.expiresAt ?? prev.expiresAt,
+                        cancelReason: data.cancelReason ?? prev.cancelReason,
+                    };
+                    localStorage.setItem(activeOrderKey, JSON.stringify(next));
+                    return next;
+                });
+            } catch {
+                // Jaringan gagal: pertahankan status terakhir.
+            }
+        };
+        fetchStatus();
+        const interval = setInterval(fetchStatus, 15000);
+        return () => { cancelled = true; clearInterval(interval); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [activeOrder?.id, activeOrder?.statusToken, activeOrderKey]);
 
     React.useEffect(() => {
         if (!slug) return;
@@ -552,6 +624,19 @@ export default function CatalogPage() {
     };
 
     const updateQuantity = (productId: string, newQuantity: number) => {
+        const product = products.find(p => p.id === productId);
+        if (product && newQuantity > product.stock) {
+            toast({
+                variant: 'destructive',
+                title: 'Stok tidak mencukupi',
+                description: `Stok ${product.name} tersisa ${Math.max(0, product.stock)}.`,
+            });
+            newQuantity = Math.max(0, product.stock);
+            if (newQuantity === 0) {
+                setCart(currentCart => currentCart.filter(item => item.productId !== productId));
+                return;
+            }
+        }
         if (newQuantity <= 0) {
             setCart(currentCart => currentCart.filter(item => item.productId !== productId));
         } else {
@@ -627,8 +712,12 @@ export default function CatalogPage() {
             const result = await response.json();
             
             if (result.success) {
-                const newOrder: PendingOrder = {
+                const newOrder: PendingOrder & { statusToken?: string } = {
                     id: result.orderId,
+                    orderCode: result.orderCode,
+                    statusToken: result.statusToken,
+                    expiresAt: result.expiresAt,
+                    paidAmount: 0,
                     storeId: store.id,
                     customer: loggedInCustomer,
                     items: result.items ?? cart,

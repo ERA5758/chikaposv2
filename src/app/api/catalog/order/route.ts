@@ -1,18 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getFirebaseAdmin } from '@/lib/server/firebase-admin';
+import { CatalogOrderError, sanitizeCatalogCustomer } from '@/lib/server/catalog-order';
 import {
-  CatalogOrderError,
-  sanitizeCatalogCustomer,
-  validateCatalogOrder,
-  type CatalogProductData,
-} from '@/lib/server/catalog-order';
-import type { PendingOrder } from '@/lib/types';
+  createPendingOrderWithReservation,
+  PendingOrderApiError,
+} from '@/lib/server/pending-orders';
 
-// Pesanan katalog publik → pending order retail.
+// Pesanan katalog publik → pending order retail + reservasi stok.
 //
-// Keamanan: harga, nama produk, stok, pajak, biaya layanan, dan
-// total dihitung ulang di server dari database. Klien hanya
-// mengirim productId + quantity; angka kiriman klien diabaikan.
+// Keamanan: harga, nama produk, stok tersedia (fisik - reservasi),
+// pajak, biaya layanan, dan total dihitung ulang di server dalam
+// transaksi yang sama dengan reservasi stoknya. Klien hanya mengirim
+// productId + quantity; angka kiriman klien diabaikan.
 export async function POST(req: NextRequest) {
   const { db } = getFirebaseAdmin();
   try {
@@ -20,7 +19,10 @@ export async function POST(req: NextRequest) {
     if (!payload || typeof payload !== 'object') {
       return NextResponse.json({ error: 'Data pesanan tidak sah.' }, { status: 400 });
     }
-    const { storeId, customer, cart, deliveryMethod, paymentMethod, notes } = payload as Record<string, unknown>;
+    const { storeId, customer, cart, deliveryMethod, paymentMethod, notes } = payload as Record<
+      string,
+      unknown
+    >;
 
     if (typeof storeId !== 'string' || !storeId.trim()) {
       return NextResponse.json({ error: 'Data pesanan tidak lengkap.' }, { status: 400 });
@@ -40,73 +42,34 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Toko harus ada dan langganan katalognya masih aktif — aturan
-    // yang sama dengan /api/catalog-data.
-    const storeSnap = await db.collection('stores').doc(storeId).get();
-    if (!storeSnap.exists) {
-      return NextResponse.json({ error: 'Toko tidak ditemukan.' }, { status: 404 });
-    }
-    const storeData = storeSnap.data() ?? {};
-    const expiryDate = storeData.catalogSubscriptionExpiry
-      ? new Date(storeData.catalogSubscriptionExpiry)
-      : null;
-    if (!expiryDate || Number.isNaN(expiryDate.getTime()) || expiryDate < new Date()) {
-      return NextResponse.json(
-        { error: 'Katalog saat ini tidak tersedia atau langganan telah berakhir.' },
-        { status: 403 },
-      );
-    }
-
-    // Ambil produk asli toko untuk item yang dipesan.
-    const productIds = Array.isArray(cart)
-      ? [...new Set(cart.map((item: { productId?: unknown }) =>
-          typeof item?.productId === 'string' ? item.productId.trim() : '',
-        ).filter(Boolean))]
-      : [];
-    const productsById = new Map<string, CatalogProductData>();
-    if (productIds.length > 0) {
-      const refs = productIds.map((id) =>
-        db.collection('stores').doc(storeId).collection('products').doc(id),
-      );
-      const snaps = await db.getAll(...refs);
-      snaps.forEach((snap, i) => {
-        if (snap.exists) productsById.set(productIds[i], snap.data() as CatalogProductData);
-      });
-    }
-
-    const validated = validateCatalogOrder(cart, productsById, storeData.financialSettings);
-
-    const newPendingOrder: Omit<PendingOrder, 'id'> = {
+    const created = await createPendingOrderWithReservation(db, {
       storeId,
       customer: sanitizedCustomer,
-      items: validated.items,
-      subtotal: validated.subtotal,
-      taxAmount: validated.taxAmount,
-      serviceFeeAmount: validated.serviceFeeAmount,
-      totalAmount: validated.totalAmount,
+      cart,
       deliveryMethod,
       paymentMethod,
-      notes: typeof notes === 'string' ? notes.slice(0, 1000) : '',
-      status: 'Baru',
-      createdAt: new Date().toISOString(),
-    };
-
-    const newOrderRef = await db.collection('pendingOrders').add(newPendingOrder);
+      notes: typeof notes === 'string' ? notes : '',
+      source: 'katalog',
+      requireCatalogSubscription: true,
+    });
 
     return NextResponse.json({
       success: true,
       message: 'Pesanan berhasil dikirim ke kasir.',
-      orderId: newOrderRef.id,
-      // Total hasil hitung server, agar tampilan pelanggan sinkron
-      // dengan yang tercatat di kasir.
-      subtotal: validated.subtotal,
-      taxAmount: validated.taxAmount,
-      serviceFeeAmount: validated.serviceFeeAmount,
-      totalAmount: validated.totalAmount,
-      items: validated.items,
+      orderId: created.orderId,
+      orderCode: created.orderCode,
+      // Token status hanya diberikan sekali ke pelanggan pemesan;
+      // server menyimpan hash-nya untuk endpoint cek status.
+      statusToken: created.statusToken,
+      expiresAt: created.expiresAt,
+      subtotal: created.validated.subtotal,
+      taxAmount: created.validated.taxAmount,
+      serviceFeeAmount: created.validated.serviceFeeAmount,
+      totalAmount: created.validated.totalAmount,
+      items: created.validated.items,
     });
   } catch (error) {
-    if (error instanceof CatalogOrderError) {
+    if (error instanceof CatalogOrderError || error instanceof PendingOrderApiError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
     }
     console.error('Error creating pending order:', error);

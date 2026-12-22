@@ -109,12 +109,15 @@ service cloud.firestore {
 
     // ---- Pesanan tertunda (root, dibatasi storeId) ----
     match /pendingOrders/{orderId} {
-      allow read, update, delete: if isSuperAdmin() ||
+      // Klien toko hanya MEMBACA pending tokonya. Semua mutasi
+      // (buat + reservasi stok, transisi status, DP, klaim kasir,
+      // batal, kedaluwarsa, pelunasan) lewat API route server
+      // (Admin SDK) agar transaksional dan field uang tidak bisa
+      // diubah langsung dari klien. Dokumen tidak pernah dihapus:
+      // batal/kedaluwarsa/selesai adalah status, untuk jejak audit.
+      allow read: if isSuperAdmin() ||
         (isActiveUser() && resource.data.storeId == myUser().storeId);
-      // Pelanggan katalog membuat pending order hanya lewat API route
-      // (Admin SDK) yang memvalidasi harga/stok di server. Klien
-      // tidak boleh menulis langsung ke koleksi ini.
-      allow create: if isSuperAdmin();
+      allow create, update, delete: if isSuperAdmin();
     }
 
     // ---- Pengaturan platform ----

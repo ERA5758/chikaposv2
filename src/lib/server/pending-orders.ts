@@ -1,0 +1,465 @@
+// Operasi pending order retail di server (Admin SDK).
+//
+// Semua mutasi pending order (buat + reservasi stok, transisi status,
+// DP, klaim kasir, batal, kedaluwarsa) berjalan di sini dalam
+// transaksi Firestore, bukan dari klien. Rules Firestore hanya
+// mengizinkan klien toko MEMBACA pending tokonya.
+
+import { createHash, randomBytes } from 'node:crypto';
+import type { Firestore } from 'firebase-admin/firestore';
+import { FieldValue } from 'firebase-admin/firestore';
+import { getFirebaseAdmin } from '@/lib/server/firebase-admin';
+import {
+  CatalogOrderError,
+  validateCatalogOrder,
+  type CatalogProductData,
+} from '@/lib/server/catalog-order';
+import { internalSendWhatsapp } from '@/lib/server/whatsapp';
+import { formatWhatsappNumber } from '@/lib/utils';
+import {
+  canTransitionPending,
+  claimState,
+  computeExpiresAt,
+  isActivePendingStatus,
+  isPendingExpired,
+  paidAmountOf,
+  pendingExpiryDays,
+  readyStatusFor,
+  remainingAmountOf,
+  validateDownPayment,
+  type PendingOrderStatus,
+} from '@/lib/pending-order';
+import type { PendingOrder } from '@/lib/types';
+
+export class PendingOrderApiError extends Error {
+  status: number;
+  constructor(message: string, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export type StoreCaller = {
+  uid: string;
+  name: string;
+  role: string;
+  storeId: string | null;
+  isSuperAdmin: boolean;
+};
+
+/** Verifikasi ID token + keanggotaan toko pemanggil. */
+export async function requireStoreCaller(req: Request, storeId?: string): Promise<StoreCaller> {
+  const { auth, db } = getFirebaseAdmin();
+  const authorization = req.headers.get('Authorization');
+  if (!authorization?.startsWith('Bearer ')) {
+    throw new PendingOrderApiError('Sesi tidak sah. Silakan login ulang.', 401);
+  }
+  let uid: string;
+  try {
+    uid = (await auth.verifyIdToken(authorization.split('Bearer ')[1])).uid;
+  } catch {
+    throw new PendingOrderApiError('Sesi tidak sah. Silakan login ulang.', 401);
+  }
+  const userSnap = await db.collection('users').doc(uid).get();
+  if (!userSnap.exists) throw new PendingOrderApiError('Pengguna tidak ditemukan.', 403);
+  const user = userSnap.data() ?? {};
+  if (user.status !== 'active') throw new PendingOrderApiError('Akun tidak aktif.', 403);
+  const caller: StoreCaller = {
+    uid,
+    name: typeof user.name === 'string' && user.name ? user.name : 'Petugas',
+    role: typeof user.role === 'string' ? user.role : '',
+    storeId: typeof user.storeId === 'string' ? user.storeId : null,
+    isSuperAdmin: user.role === 'superadmin',
+  };
+  if (storeId && !caller.isSuperAdmin && caller.storeId !== storeId) {
+    // Admin lama mungkin belum punya storeId di dokumen user:
+    // keanggotaan lewat adminUids toko.
+    let member = false;
+    if (caller.role === 'admin') {
+      const storeSnap = await db.collection('stores').doc(storeId).get();
+      const adminUids = storeSnap.data()?.adminUids;
+      member = Array.isArray(adminUids) && adminUids.includes(uid);
+    }
+    if (!member) throw new PendingOrderApiError('Anda bukan anggota toko ini.', 403);
+  }
+  return caller;
+}
+
+export function generateOrderCode(): string {
+  // Kode pendek yang enak disebut pelanggan, mis. PO-7K3QX9.
+  const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  const bytes = randomBytes(6);
+  let code = '';
+  for (const byte of bytes) code += alphabet[byte % alphabet.length];
+  return `PO-${code}`;
+}
+
+export function generateStatusToken(): string {
+  return randomBytes(24).toString('base64url');
+}
+
+export function hashStatusToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
+}
+
+type CreatePendingInput = {
+  storeId: string;
+  customer: PendingOrder['customer'];
+  cart: unknown;
+  deliveryMethod: 'Ambil Sendiri' | 'Dikirim Toko';
+  paymentMethod: 'Bayar di Kasir' | 'QRIS';
+  notes?: string;
+  source: 'katalog' | 'kasir';
+  createdBy?: { uid: string; name: string };
+  /** Katalog publik: langganan katalog toko harus aktif. */
+  requireCatalogSubscription?: boolean;
+  /** Tenggat khusus (hari) dari kasir; kosong = pengaturan toko. */
+  expiryDaysOverride?: number;
+};
+
+/**
+ * Buat pending order + reservasi stok dalam satu transaksi.
+ * Harga/stok/total selalu dari database.
+ */
+export async function createPendingOrderWithReservation(db: Firestore, input: CreatePendingInput) {
+  const productIds = Array.isArray(input.cart)
+    ? [
+        ...new Set(
+          input.cart
+            .map((item: { productId?: unknown }) =>
+              typeof item?.productId === 'string' ? item.productId.trim() : '',
+            )
+            .filter(Boolean),
+        ),
+      ]
+    : [];
+
+  const orderRef = db.collection('pendingOrders').doc();
+  const orderCode = generateOrderCode();
+  const statusToken = generateStatusToken();
+  const now = new Date();
+
+  const result = await db.runTransaction(async (tx) => {
+    const storeRef = db.collection('stores').doc(input.storeId);
+    const storeSnap = await tx.get(storeRef);
+    if (!storeSnap.exists) throw new PendingOrderApiError('Toko tidak ditemukan.', 404);
+    const storeData = storeSnap.data() ?? {};
+
+    if (input.requireCatalogSubscription) {
+      const expiry = storeData.catalogSubscriptionExpiry
+        ? new Date(storeData.catalogSubscriptionExpiry)
+        : null;
+      if (!expiry || Number.isNaN(expiry.getTime()) || expiry < now) {
+        throw new PendingOrderApiError(
+          'Katalog saat ini tidak tersedia atau langganan telah berakhir.',
+          403,
+        );
+      }
+    }
+
+    const productRefs = productIds.map((id) =>
+      db.collection('stores').doc(input.storeId).collection('products').doc(id),
+    );
+    const productSnaps = productRefs.length ? await tx.getAll(...productRefs) : [];
+    const productsById = new Map<string, CatalogProductData>();
+    productSnaps.forEach((snap, i) => {
+      if (snap.exists) productsById.set(productIds[i], snap.data() as CatalogProductData);
+    });
+
+    let validated;
+    try {
+      validated = validateCatalogOrder(input.cart, productsById, storeData.financialSettings);
+    } catch (error) {
+      if (error instanceof CatalogOrderError) {
+        throw new PendingOrderApiError(error.message, error.status);
+      }
+      throw error;
+    }
+
+    // Reservasi: reservedStock naik; stok fisik belum berkurang.
+    for (const item of validated.items) {
+      const ref = db
+        .collection('stores')
+        .doc(input.storeId)
+        .collection('products')
+        .doc(item.productId);
+      tx.update(ref, { reservedStock: FieldValue.increment(item.quantity) });
+    }
+
+    const expiryDays =
+      input.expiryDaysOverride && input.expiryDaysOverride >= 1 && input.expiryDaysOverride <= 30
+        ? Math.floor(input.expiryDaysOverride)
+        : pendingExpiryDays(storeData);
+    const expiresAt = computeExpiresAt(now, expiryDays);
+
+    const doc: Omit<PendingOrder, 'id'> = {
+      storeId: input.storeId,
+      customer: input.customer,
+      items: validated.items,
+      subtotal: validated.subtotal,
+      taxAmount: validated.taxAmount,
+      serviceFeeAmount: validated.serviceFeeAmount,
+      totalAmount: validated.totalAmount,
+      deliveryMethod: input.deliveryMethod,
+      paymentMethod: input.paymentMethod,
+      notes: (input.notes ?? '').slice(0, 1000),
+      status: 'Baru',
+      createdAt: now.toISOString(),
+      updatedAt: now.toISOString(),
+      source: input.source,
+      orderCode,
+      statusTokenHash: hashStatusToken(statusToken),
+      expiresAt,
+      statusHistory: [
+        {
+          status: 'Baru',
+          at: now.toISOString(),
+          byUid: input.createdBy?.uid,
+          byName: input.createdBy?.name ?? 'Katalog publik',
+        },
+      ],
+      downPayments: [],
+      paidAmount: 0,
+      stockReserved: true,
+      createdByUid: input.createdBy?.uid,
+      createdByName: input.createdBy?.name,
+    };
+    // Firestore menolak nilai undefined.
+    tx.set(orderRef, JSON.parse(JSON.stringify(doc)));
+    return { validated, expiresAt };
+  });
+
+  return {
+    orderId: orderRef.id,
+    orderCode,
+    statusToken,
+    expiresAt: result.expiresAt,
+    validated: result.validated,
+  };
+}
+
+/** Lepas reservasi stok pending (di dalam transaksi pemanggil). */
+async function releaseReservationInTx(
+  tx: FirebaseFirestore.Transaction,
+  db: Firestore,
+  order: PendingOrder,
+) {
+  if (!order.stockReserved) return;
+  for (const item of order.items ?? []) {
+    const ref = db
+      .collection('stores')
+      .doc(order.storeId)
+      .collection('products')
+      .doc(item.productId);
+    const snap = await tx.get(ref);
+    if (!snap.exists) continue;
+    const reserved =
+      typeof snap.data()?.reservedStock === 'number' ? snap.data()!.reservedStock : 0;
+    tx.update(ref, { reservedStock: Math.max(0, reserved - item.quantity) });
+  }
+}
+
+export type PendingActionInput = {
+  action: 'transition' | 'cancel' | 'down-payment' | 'claim';
+  toStatus?: string;
+  reason?: string;
+  amount?: number;
+  method?: string;
+};
+
+/**
+ * Jalankan aksi kasir atas pending order secara transaksional.
+ * Mengembalikan pesanan sesudah aksi + info untuk notifikasi WA.
+ */
+export async function applyPendingAction(
+  db: Firestore,
+  orderId: string,
+  caller: StoreCaller,
+  input: PendingActionInput,
+) {
+  const orderRef = db.collection('pendingOrders').doc(orderId);
+  const now = new Date();
+
+  const updated = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(orderRef);
+    if (!snap.exists) throw new PendingOrderApiError('Pesanan tidak ditemukan.', 404);
+    const order = { id: snap.id, ...snap.data() } as PendingOrder;
+    if (!caller.isSuperAdmin && caller.storeId !== order.storeId) {
+      // Admin via adminUids sudah diverifikasi di route bila storeId
+      // diketahui; di sini storeId baru diketahui dari dokumennya,
+      // jadi cek ulang keanggotaan admin.
+      let member = false;
+      if (caller.role === 'admin') {
+        const storeSnap = await tx.get(db.collection('stores').doc(order.storeId));
+        const adminUids = storeSnap.data()?.adminUids;
+        member = Array.isArray(adminUids) && adminUids.includes(caller.uid);
+      }
+      if (!member) throw new PendingOrderApiError('Pesanan ini milik toko lain.', 403);
+    }
+
+    const history = Array.isArray(order.statusHistory) ? [...order.statusHistory] : [];
+    const patch: Record<string, unknown> = { updatedAt: now.toISOString() };
+
+    if (input.action === 'claim') {
+      if (!isActivePendingStatus(order.status)) {
+        throw new PendingOrderApiError(`Pesanan berstatus ${order.status}, tidak bisa diproses.`);
+      }
+      const state = claimState(order, caller.uid, now);
+      if (state === 'other') {
+        throw new PendingOrderApiError(
+          `Pesanan sedang diproses ${order.claimedByName ?? 'kasir lain'}. Coba lagi nanti.`,
+          409,
+        );
+      }
+      patch.claimedBy = caller.uid;
+      patch.claimedByName = caller.name;
+      patch.claimedAt = now.toISOString();
+    } else if (input.action === 'transition') {
+      const to = input.toStatus as PendingOrderStatus;
+      if (!to || to === 'Selesai' || to === 'Batal' || to === 'Kedaluwarsa') {
+        throw new PendingOrderApiError('Status tujuan tidak sah lewat jalur ini.');
+      }
+      if (!canTransitionPending(order.status, to)) {
+        throw new PendingOrderApiError(
+          `Status tidak bisa berubah dari ${order.status} ke ${to}.`,
+        );
+      }
+      if ((to === 'Siap Diambil' || to === 'Siap Dikirim') && to !== readyStatusFor(order.deliveryMethod)) {
+        throw new PendingOrderApiError(
+          `Metode ${order.deliveryMethod} memakai status ${readyStatusFor(order.deliveryMethod)}.`,
+        );
+      }
+      patch.status = to;
+      history.push({ status: to, at: now.toISOString(), byUid: caller.uid, byName: caller.name });
+      patch.statusHistory = history;
+    } else if (input.action === 'cancel') {
+      const reason = (input.reason ?? '').trim();
+      if (!reason) throw new PendingOrderApiError('Alasan pembatalan wajib diisi.');
+      if (!canTransitionPending(order.status, 'Batal')) {
+        throw new PendingOrderApiError(`Pesanan berstatus ${order.status} tidak bisa dibatalkan.`);
+      }
+      await releaseReservationInTx(tx, db, order);
+      patch.status = 'Batal';
+      patch.cancelReason = reason.slice(0, 500);
+      patch.stockReserved = false;
+      patch.claimedBy = null;
+      patch.claimedByName = null;
+      patch.claimedAt = null;
+      history.push({
+        status: 'Batal',
+        at: now.toISOString(),
+        byUid: caller.uid,
+        byName: caller.name,
+        note: reason.slice(0, 500),
+      });
+      patch.statusHistory = history;
+    } else if (input.action === 'down-payment') {
+      if (!isActivePendingStatus(order.status)) {
+        throw new PendingOrderApiError(`Pesanan berstatus ${order.status}, DP tidak bisa dicatat.`);
+      }
+      const method = input.method;
+      if (method !== 'Cash' && method !== 'Card' && method !== 'QRIS' && method !== 'Transfer') {
+        throw new PendingOrderApiError('Metode pembayaran DP tidak sah.');
+      }
+      const check = validateDownPayment(order, input.amount);
+      if (!check.ok) throw new PendingOrderApiError(check.error);
+      const downPayments = [
+        ...(Array.isArray(order.downPayments) ? order.downPayments : []),
+        {
+          amount: check.amount,
+          method,
+          at: now.toISOString(),
+          byUid: caller.uid,
+          byName: caller.name,
+        },
+      ];
+      patch.downPayments = downPayments;
+      patch.paidAmount = paidAmountOf({ downPayments });
+    } else {
+      throw new PendingOrderApiError('Aksi tidak dikenal.');
+    }
+
+    tx.update(orderRef, patch);
+    return { ...order, ...patch } as PendingOrder;
+  });
+
+  return updated;
+}
+
+/**
+ * Kedaluwarsakan pending aktif yang melewati tenggat: status jadi
+ * Kedaluwarsa dan reservasi stok dilepas. Dipakai cron (semua toko)
+ * dan pengecekan malas saat daftar pending dibuka (satu toko).
+ */
+export async function expirePendingOrders(db: Firestore, storeId?: string): Promise<number> {
+  // Query satu field saja agar tidak butuh composite index baru;
+  // penyaringan status/tenggat dilakukan di kode.
+  const query: FirebaseFirestore.Query = storeId
+    ? db.collection('pendingOrders').where('storeId', '==', storeId)
+    : db
+        .collection('pendingOrders')
+        .where('status', 'in', ['Baru', 'Disiapkan', 'Siap Diambil', 'Siap Dikirim']);
+  const snap = await query.limit(500).get();
+  const now = new Date();
+  let expired = 0;
+
+  for (const docSnap of snap.docs) {
+    const order = { id: docSnap.id, ...docSnap.data() } as PendingOrder;
+    if (!isPendingExpired(order, now)) continue;
+    const didExpire = await db.runTransaction(async (tx) => {
+      const fresh = await tx.get(docSnap.ref);
+      if (!fresh.exists) return false;
+      const freshOrder = { id: fresh.id, ...fresh.data() } as PendingOrder;
+      if (!isPendingExpired(freshOrder, new Date())) return false;
+      await releaseReservationInTx(tx, db, freshOrder);
+      const history = Array.isArray(freshOrder.statusHistory) ? [...freshOrder.statusHistory] : [];
+      history.push({
+        status: 'Kedaluwarsa',
+        at: new Date().toISOString(),
+        byName: 'Sistem (tenggat ambil lewat)',
+      });
+      tx.update(docSnap.ref, {
+        status: 'Kedaluwarsa',
+        stockReserved: false,
+        claimedBy: null,
+        claimedByName: null,
+        claimedAt: null,
+        statusHistory: history,
+        updatedAt: new Date().toISOString(),
+      });
+      return true;
+    });
+    if (didExpire) expired += 1;
+  }
+  return expired;
+}
+
+/**
+ * Kirim WA "pesanan siap" ke pelanggan. Kegagalan tidak melempar
+ * error ke pemanggil: perubahan status tidak boleh ikut gagal.
+ */
+export async function notifyOrderReady(db: Firestore, order: PendingOrder): Promise<boolean> {
+  try {
+    const phone = formatWhatsappNumber(order.customer?.phone ?? '');
+    if (!phone) return false;
+    const storeSnap = await db.collection('stores').doc(order.storeId).get();
+    const storeName = storeSnap.data()?.name ?? 'toko kami';
+    const remaining = remainingAmountOf(order);
+    const readyText =
+      order.status === 'Siap Dikirim'
+        ? 'siap dikirim'
+        : 'siap diambil';
+    const remainingText =
+      remaining > 0
+        ? `\nSisa pembayaran: Rp ${remaining.toLocaleString('id-ID')} (dibayar saat ${order.status === 'Siap Dikirim' ? 'pengiriman' : 'pengambilan'}).`
+        : '\nPesanan sudah lunas.';
+    const message =
+      `Halo ${order.customer.name}, pesanan Anda ${order.orderCode ? `(${order.orderCode}) ` : ''}` +
+      `di *${storeName}* sudah ${readyText}.${remainingText}\nTerima kasih!`;
+    await internalSendWhatsapp(message, phone);
+    return true;
+  } catch (error) {
+    console.error('Gagal mengirim WA pesanan siap:', error);
+    return false;
+  }
+}

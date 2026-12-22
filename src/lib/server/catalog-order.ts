@@ -9,6 +9,7 @@ export type CatalogProductData = {
   name?: unknown;
   price?: unknown;
   stock?: unknown;
+  reservedStock?: unknown;
 };
 
 export type ValidatedOrderItem = {
@@ -94,10 +95,16 @@ export function validateCatalogOrder(
     if (!isFiniteNumber(price) || price < 0) {
       throw new CatalogOrderError(`Harga produk "${name}" tidak sah. Hubungi toko.`);
     }
+    // Stok tersedia = stok fisik - yang direservasi pending aktif.
     const stock = product.stock;
-    if (!isFiniteNumber(stock) || stock < quantity) {
+    const reserved =
+      isFiniteNumber(product.reservedStock) && product.reservedStock > 0
+        ? Math.floor(product.reservedStock)
+        : 0;
+    const available = isFiniteNumber(stock) ? Math.max(0, Math.floor(stock) - reserved) : 0;
+    if (!isFiniteNumber(stock) || available < quantity) {
       throw new CatalogOrderError(
-        `Stok "${name}" tidak mencukupi (tersisa ${isFiniteNumber(stock) ? Math.max(0, Math.floor(stock)) : 0}).`,
+        `Stok "${name}" tidak mencukupi (tersisa ${available}).`,
       );
     }
     items.push({ productId, productName: name, price, quantity, notes });

@@ -1,0 +1,56 @@
+'use client';
+
+import { auth } from '@/lib/firebase';
+import type { PendingOrder } from '@/lib/types';
+
+// Panggilan API pending order dari dashboard (dengan ID token kasir).
+async function pendingApi(path: string, body: unknown) {
+  const idToken = await auth.currentUser?.getIdToken();
+  if (!idToken) throw new Error('Sesi berakhir. Silakan login ulang.');
+  const response = await fetch(path, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify(body),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.error || 'Permintaan gagal. Coba lagi.');
+  }
+  return data;
+}
+
+export async function pendingOrderAction(
+  orderId: string,
+  body: {
+    action: 'transition' | 'cancel' | 'down-payment' | 'claim';
+    toStatus?: string;
+    reason?: string;
+    amount?: number;
+    method?: string;
+  },
+): Promise<{ order: PendingOrder; whatsappSent: boolean }> {
+  return pendingApi(`/api/pending-orders/${orderId}/action`, body);
+}
+
+export async function expirePendingOrdersLazy(storeId: string): Promise<number> {
+  const data = await pendingApi('/api/pending-orders/expire', { storeId });
+  return data.expired ?? 0;
+}
+
+export async function createHoldOrder(body: {
+  storeId: string;
+  customer: { name: string; phone: string; address?: string };
+  cart: { productId: string; quantity: number; notes?: string }[];
+  deliveryMethod: 'Ambil Sendiri' | 'Dikirim Toko';
+  notes?: string;
+  expiryDays?: number;
+}): Promise<{ orderId: string; orderCode: string; expiresAt: string; totalAmount: number }> {
+  return pendingApi('/api/pending-orders', body);
+}
+
+export async function posCheckout(body: unknown) {
+  return pendingApi('/api/pos/checkout', body);
+}

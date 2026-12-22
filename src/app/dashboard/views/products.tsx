@@ -145,7 +145,11 @@ function ProductDetailsDialog({
         <div className="space-y-3 py-4 text-sm max-h-[60vh] overflow-y-auto pr-4 -mr-4">
           <p><strong>Merek:</strong> {product.attributes.brand}</p>
           <div className="flex items-center gap-1"><strong>Kategori:</strong> <Badge variant="outline">{product.category}</Badge></div>
-          <p><strong>Stok di {storeName}:</strong> {product.stock}</p>
+          <p><strong>Stok fisik di {storeName}:</strong> {product.stock}
+            {(product.reservedStock ?? 0) > 0 && (
+              <> (direservasi pending order: {product.reservedStock}, tersedia: {Math.max(0, product.stock - (product.reservedStock ?? 0))})</>
+            )}
+          </p>
           {userRole === 'admin' && <p><strong>Harga Pokok:</strong> Rp {product.costPrice.toLocaleString('id-ID')}</p>}
           <p><strong>Harga Jual:</strong> Rp {product.price.toLocaleString('id-ID')}</p>
           {product.description && (
@@ -196,6 +200,16 @@ export default function Products() {
 
   const handleStockChange = async (productId: string, newStock: number) => {
     if (!currentStoreId || newStock < 0) return;
+    const reserved = products?.find(p => p.id === productId)?.reservedStock ?? 0;
+    if (newStock < reserved) {
+      toast({
+        variant: 'destructive',
+        title: 'Stok di bawah reservasi',
+        description: `${reserved} unit sedang direservasi pending order aktif; stok fisik tidak bisa lebih kecil dari itu.`,
+      });
+      refreshData();
+      return;
+    }
     
     setUpdatingStock(productId);
     const productRef = doc(db, 'stores', currentStoreId, 'products', productId);
