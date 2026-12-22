@@ -1,7 +1,11 @@
 'use server';
 
+import { resolveWhatsappGatewayBaseUrl } from './whatsapp-gateway';
+
 /**
- * Sends a WhatsApp message using the whacenter.com API.
+ * Sends a WhatsApp message via MiraWA, the internal gateway
+ * (default https://mirawa.up.railway.app; WHATSAPP_GATEWAY_URL
+ * may override). Format: device_id + number/group + message.
  * It reads the device ID from environment variables.
  * This function is intended for server-side use only.
  *
@@ -31,7 +35,9 @@ export async function internalSendWhatsapp(message: string, target?: string, isG
     formData.append('message', message);
     
     const endpoint = isGroup ? 'sendGroup' : 'send';
-    const webhookUrl = `https://app.whacenter.com/api/${endpoint}`;
+    // Melempar galat jelas bila WHATSAPP_GATEWAY_URL tidak valid/https,
+    // sebelum apa pun terkirim.
+    const webhookUrl = `${resolveWhatsappGatewayBaseUrl()}/api/${endpoint}`;
 
     try {
         const response = await fetch(webhookUrl, {
@@ -39,14 +45,17 @@ export async function internalSendWhatsapp(message: string, target?: string, isG
             body: formData,
         });
 
-        const responseJson = await response.json();
+        // Body bisa bukan JSON (mis. halaman galat proxy); jangan crash.
+        const responseJson = await response.json().catch(() => null) as
+            | { status?: string; reason?: string }
+            | null;
 
-        if (!response.ok || responseJson.status === 'error') {
-            console.error('WhaCenter API Error:', { 
-                status: response.status, 
-                reason: responseJson.reason || 'Unknown error from WhaCenter' 
+        if (!response.ok || responseJson?.status === 'error') {
+            console.error('WhatsApp gateway API Error:', {
+                status: response.status,
+                reason: responseJson?.reason || 'Unknown error from WhatsApp gateway'
             });
-            throw new Error(responseJson.reason || `Gagal mengirim pesan ke ${finalTarget}.`);
+            throw new Error(responseJson?.reason || `Gagal mengirim pesan ke ${finalTarget}.`);
         }
         
         console.log(`WhatsApp message sent successfully to ${finalTarget}.`);
