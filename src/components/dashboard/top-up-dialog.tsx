@@ -462,6 +462,19 @@ export function TopUpDialog({ setDialogOpen }: TopUpDialogProps) {
             </Table>
           </CardContent>
         </Card>
+        {process.env.NEXT_PUBLIC_MIRAPAY_WA_NUMBER ? (
+          <p className="text-center text-sm text-muted-foreground">
+            Ada pertanyaan seputar transaksi MiraPay?{' '}
+            <a
+              className="font-medium text-primary underline"
+              href={`https://wa.me/${process.env.NEXT_PUBLIC_MIRAPAY_WA_NUMBER}?text=${encodeURIComponent('Halo Mira Hub, saya mau bertanya seputar transaksi MiraPay.')}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Chat Mira Hub di WhatsApp
+            </a>
+          </p>
+        ) : null}
       </div>
     </DialogContent>
   );
