@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
-    "deploy:firebase": "firebase deploy --only functions,hosting"
+    "deploy:firebase": "firebase deploy --only functions,hosting",
+    "test:catalog-order": "node scripts/test-catalog-order.mjs"
   },
   "dependencies": {
     "@genkit-ai/core": "^1.21.0",

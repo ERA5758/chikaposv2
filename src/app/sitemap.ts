@@ -4,12 +4,19 @@ import type { Store } from '@/lib/types';
 
 // This function is called at build time to generate the sitemap.
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const { db } = getFirebaseAdmin();
   const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'https://kasir-pos-chika.web.app';
 
-  // 1. Get all store slugs for catalog pages
-  const storesSnapshot = await db.collection('stores').get();
-  const stores = storesSnapshot.docs.map(doc => doc.data() as Store);
+  // 1. Get all store slugs for catalog pages. Bila Firebase Admin
+  // belum terkonfigurasi (mis. build tanpa env), sitemap tetap
+  // terbit berisi halaman statis saja.
+  let stores: Store[] = [];
+  try {
+    const { db } = getFirebaseAdmin();
+    const storesSnapshot = await db.collection('stores').get();
+    stores = storesSnapshot.docs.map(doc => doc.data() as Store);
+  } catch (error) {
+    console.warn('Sitemap: gagal memuat katalog toko, memakai halaman statis saja.', error);
+  }
 
   const catalogUrls = stores
     .filter(store => store.catalogSlug && !store.catalogSubscriptionExpiry || new Date(store.catalogSubscriptionExpiry!) > new Date())

@@ -529,6 +529,17 @@ export default function CatalogPage() {
 
 
     const addToCart = (product: Product) => {
+        // Batas stok di sisi tampilan; server tetap memvalidasi ulang
+        // harga dan stok saat pesanan dibuat.
+        const inCart = cart.find(item => item.productId === product.id)?.quantity ?? 0;
+        if (inCart >= product.stock) {
+            toast({
+                variant: 'destructive',
+                title: 'Stok tidak mencukupi',
+                description: `Stok ${product.name} tersisa ${Math.max(0, product.stock)}.`,
+            });
+            return;
+        }
         setCart(currentCart => {
             const existingItem = currentCart.find(item => item.productId === product.id);
             if (existingItem) {
@@ -620,11 +631,11 @@ export default function CatalogPage() {
                     id: result.orderId,
                     storeId: store.id,
                     customer: loggedInCustomer,
-                    items: cart,
-                    subtotal: cartSubtotal,
-                    taxAmount: taxAmount,
-                    serviceFeeAmount: serviceFeeAmount,
-                    totalAmount: totalAmount,
+                    items: result.items ?? cart,
+                    subtotal: result.subtotal ?? cartSubtotal,
+                    taxAmount: result.taxAmount ?? taxAmount,
+                    serviceFeeAmount: result.serviceFeeAmount ?? serviceFeeAmount,
+                    totalAmount: result.totalAmount ?? totalAmount,
                     deliveryMethod: deliveryMethod,
                     paymentMethod: paymentMethod,
                     notes: orderNotes,

@@ -2,7 +2,7 @@
 'use client';
 import { createContext, useContext, useState, useEffect, useCallback, ReactNode, useRef } from 'react';
 import { db } from '@/lib/firebase';
-import { collection, getDocs, query, orderBy, onSnapshot, Unsubscribe, where } from 'firebase/firestore';
+import { collection, getDocs, query, orderBy, onSnapshot, Unsubscribe, where, QuerySnapshot, DocumentData } from 'firebase/firestore';
 import { useAuth } from '@/contexts/auth-context';
 import { useToast } from '@/hooks/use-toast';
 import { defaultFeeSettings } from '@/lib/types';
@@ -74,7 +74,20 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
     
     try {
         const storeId = activeStore?.id;
-        
+        const isSuperAdmin = currentUser.role === 'superadmin';
+
+        // Isolasi antar-toko: pengguna biasa hanya memuat toko dan
+        // karyawan tokonya sendiri; superadmin memuat semuanya.
+        const storesQuery = isSuperAdmin
+            ? collection(db, 'stores')
+            : currentUser.role === 'admin'
+                ? query(collection(db, 'stores'), where('adminUids', 'array-contains', currentUser.id))
+                : query(collection(db, 'stores'), where('__name__', '==', storeId));
+        const usersQuery = isSuperAdmin || !storeId
+            ? collection(db, 'users')
+            : query(collection(db, 'users'), where('storeId', '==', storeId));
+        const emptySnapshot = { docs: [] } as unknown as QuerySnapshot<DocumentData>;
+
         let productCollectionRef, customerCollectionRef, redemptionOptionsCollectionRef, challengePeriodsCollectionRef;
 
         if (storeId) {
@@ -93,18 +106,20 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
             feeSettingsData,
             challengePeriodsSnapshot,
         ] = await Promise.all([
-            getDocs(collection(db, 'stores')),
-            storeId ? getDocs(query(productCollectionRef, orderBy('name'))) : Promise.resolve({ docs: [] }),
-            storeId ? getDocs(query(customerCollectionRef, orderBy('joinDate', 'desc'))) : Promise.resolve({ docs: [] }),
-            getDocs(query(collection(db, 'users'))),
-            storeId ? getDocs(query(redemptionOptionsCollectionRef)) : Promise.resolve({ docs: [] }),
+            getDocs(storesQuery),
+            storeId ? getDocs(query(productCollectionRef, orderBy('name'))) : Promise.resolve(emptySnapshot),
+            storeId ? getDocs(query(customerCollectionRef, orderBy('joinDate', 'desc'))) : Promise.resolve(emptySnapshot),
+            getDocs(usersQuery),
+            storeId ? getDocs(query(redemptionOptionsCollectionRef)) : Promise.resolve(emptySnapshot),
             fetchTransactionFeeSettings(),
-            storeId ? getDocs(query(challengePeriodsCollectionRef, orderBy('createdAt', 'desc'))) : Promise.resolve({ docs: [] }),
+            storeId ? getDocs(query(challengePeriodsCollectionRef, orderBy('createdAt', 'desc'))) : Promise.resolve(emptySnapshot),
         ]);
 
         setStores(storesSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Store)));
         setProducts(productsSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Product)));
-        setUsers(usersSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as User)));
+        const loadedUsers = usersSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as User));
+        if (!loadedUsers.some(u => u.id === currentUser.id)) loadedUsers.push(currentUser);
+        setUsers(loadedUsers);
         setCustomers(customersSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Customer)));
         setRedemptionOptions(redemptionOptionsSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as RedemptionOption)));
         setChallengePeriods(challengePeriodsSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as ChallengePeriod)));
@@ -162,7 +177,7 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
         
         const transactionsQuery = query(collection(db, 'stores', storeId, 'transactions'), orderBy('createdAt', 'desc'));
         const tablesQuery = query(collection(db, 'stores', storeId, 'tables'), orderBy('name'));
-        const pendingOrdersQuery = query(collection(db, 'pendingOrders'));
+        const pendingOrdersQuery = query(collection(db, 'pendingOrders'), where('storeId', '==', storeId));
 
         const unsubTransactions = onSnapshot(transactionsQuery, (snapshot) => {
             setTransactions(prevTransactions => {

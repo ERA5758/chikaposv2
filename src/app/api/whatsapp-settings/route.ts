@@ -1,20 +1,10 @@
+import { NextResponse } from 'next/server';
 
-import { NextRequest, NextResponse } from 'next/server';
-import { getWhatsappSettings } from '@/lib/whatsapp-settings';
-
-export async function GET(request: NextRequest) {
-  const { searchParams } = new URL(request.url);
-  const storeId = searchParams.get('storeId');
-
-  if (!storeId) {
-    return NextResponse.json({ error: 'Missing storeId parameter' }, { status: 400 });
-  }
-
-  try {
-    const settings = await getWhatsappSettings(storeId);
-    return NextResponse.json(settings);
-  } catch (error) {
-    console.error('Error fetching WhatsApp settings:', error);
-    return NextResponse.json({ error: 'Failed to fetch WhatsApp settings' }, { status: 500 });
-  }
+// Device ID WhatsApp adalah rahasia server (env WHATSAPP_DEVICE_ID)
+// dan tidak pernah dikembalikan ke klien. Endpoint ini hanya
+// melaporkan apakah WhatsApp platform sudah terkonfigurasi.
+export async function GET() {
+  return NextResponse.json({
+    configured: Boolean(process.env.WHATSAPP_DEVICE_ID),
+  });
 }

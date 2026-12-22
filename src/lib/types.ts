@@ -307,13 +307,17 @@ export type BankAccountSettings = {
 };
 
 export const defaultBankAccountSettings: BankAccountSettings = {
-    bankName: 'BANK BCA',
-    accountNumber: '6225089802',
-    accountHolder: 'PT. ERA MAJU MAPAN BERSAMA PRADANA',
+    // Diatur superadmin di appSettings/bankAccount; jangan hardcode
+    // nomor rekening asli di kode (repo publik).
+    bankName: '',
+    accountNumber: '',
+    accountHolder: '',
 };
 
 // Default settings if the document doesn't exist in Firestore.
 export const defaultWhatsappSettings: WhatsappSettings = {
-    deviceId: 'fa254b2588ad7626d647da23be4d6a08',
-    adminGroup: 'SPV ERA MMBP',
+    // Device ID hanya dari env WHATSAPP_DEVICE_ID di server;
+    // jangan hardcode di kode (repo publik).
+    deviceId: '',
+    adminGroup: '',
 };

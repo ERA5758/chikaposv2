@@ -1,7 +1,7 @@
 
 'use client';
 
-import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { doc, getDoc } from 'firebase/firestore';
 import { db } from './firebase';
 
 export type BankAccountSettings = {
@@ -12,9 +12,11 @@ export type BankAccountSettings = {
 
 // Default settings if the document doesn't exist in Firestore.
 export const defaultBankAccountSettings: BankAccountSettings = {
-    bankName: 'BANK BCA',
-    accountNumber: '6225089802',
-    accountHolder: 'PT. ERA MAJU MAPAN BERSAMA PRADANA',
+    // Diatur superadmin di appSettings/bankAccount; jangan hardcode
+    // nomor rekening asli di kode (repo publik).
+    bankName: '',
+    accountNumber: '',
+    accountHolder: '',
 };
 
 /**
@@ -29,8 +31,10 @@ export async function getBankAccountSettings(): Promise<BankAccountSettings> {
         if (docSnap.exists()) {
             return { ...defaultBankAccountSettings, ...docSnap.data() };
         } else {
-            console.warn(`Bank account settings not found, creating document with default values.`);
-            await setDoc(settingsDocRef, defaultBankAccountSettings);
+            // Belum diatur superadmin. Jangan menulis default dari
+            // klien: rules hanya mengizinkan superadmin mengubah
+            // appSettings.
+            console.warn(`Bank account settings not found in appSettings/bankAccount.`);
             return defaultBankAccountSettings;
         }
     } catch (error) {
