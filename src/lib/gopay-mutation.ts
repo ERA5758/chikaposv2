@@ -21,9 +21,13 @@ export function normalizeGopayMerchantMutation(raw: unknown): GopayMerchantMutat
   const r = raw as Record<string, unknown>;
   const status = String(r.transaction_status || r.status || '').trim().toUpperCase();
   if (status !== 'SETTLEMENT' && status !== 'CAPTURE') return null;
-  const gross = Number(r.gross_amount ?? r.amount ?? NaN);
+  // gross_amount GoPay selalu satuan minor (sen), termasuk nominal
+  // kecil seperti promo Rp1.119 -> 111900. Ambang lama membuat
+  // pembayaran di bawah Rp10.000 terbaca 100x lipat dan tak cocok.
+  const hasGross = r.gross_amount !== undefined && r.gross_amount !== null;
+  const gross = Number(hasGross ? r.gross_amount : (r.amount ?? NaN));
   if (!Number.isFinite(gross) || gross <= 0) return null;
-  const amountIdr = gross >= 1_000_000 ? Math.round(gross / 100) : Math.round(gross);
+  const amountIdr = hasGross ? Math.round(gross / 100) : Math.round(gross);
   const timeRaw = String(r.transaction_time || r.settlement_time || r.time || '');
   const timeMs = Date.parse(timeRaw);
   if (!Number.isFinite(timeMs)) return null;
