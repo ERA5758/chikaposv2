@@ -624,8 +624,8 @@ export default function POS({ onPrintRequest }: POSProps) {
               </div>
             </CardHeader>
             <ScrollArea className="h-[calc(100vh-220px)]">
-              <CardContent className="p-4">
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+              <CardContent className="p-3 sm:p-4">
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-3 xl:grid-cols-4 gap-2.5 sm:gap-3 [&>*]:min-w-0">
                   {isLoading ? (
                     Array.from({ length: 12 }).map((_, i) => (
                       <Skeleton key={i} className="aspect-square w-full rounded-lg" />
@@ -639,7 +639,7 @@ export default function POS({ onPrintRequest }: POSProps) {
                       <Card
                         key={product.id}
                         className={cn(
-                          "overflow-hidden cursor-pointer group relative transition-all",
+                          "min-w-0 overflow-hidden cursor-pointer group relative transition-all",
                           isOutOfStock ? "pointer-events-none" : "hover:shadow-md hover:-translate-y-1"
                         )}
                         onClick={() => addToCart(product)}
@@ -655,8 +655,8 @@ export default function POS({ onPrintRequest }: POSProps) {
                             </div>
                           )}
                         </div>
-                        <div className="p-3">
-                          <h3 className="line-clamp-2 min-h-10 font-semibold text-sm leading-snug">{product.name}</h3>
+                        <div className="p-2.5 sm:p-3">
+                          <h3 className="line-clamp-2 min-h-10 break-words font-semibold text-sm leading-snug">{product.name}</h3>
                           <p className="mt-0.5 text-sm font-bold text-primary">
                             {hasVariants(product) ? 'mulai ' : ''}Rp {productDisplayPrice(product).toLocaleString('id-ID')}
                           </p>

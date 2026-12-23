@@ -186,6 +186,13 @@ function BirthdayFollowUpDialog({ customer, open, onOpenChange }: { customer: Cu
     )
 }
 
+const formatAxisRupiah = (value: number) => {
+  const v = Number(value) || 0;
+  if (v >= 1000000) return `Rp${(v / 1000000).toLocaleString('id-ID', { maximumFractionDigits: 1 })}Jt`;
+  if (v >= 1000) return `Rp${Math.round(v / 1000)}rb`;
+  return `Rp${v}`;
+};
+
 export default function Overview() {
   const { currentUser, activeStore } = useAuth();
   const { dashboardData } = useDashboard();
@@ -377,7 +384,7 @@ export default function Overview() {
                 margin={{ top: 5, right: 20, left: 10, bottom: 5 }}
               >
                 <YAxis
-                  tickFormatter={(value) => `Rp${Number(value) / 1000000} Jt`}
+                  tickFormatter={formatAxisRupiah} width={52} allowDecimals={false} domain={[0, (dataMax: number) => Math.max(dataMax, 1000)]}
                   tickLine={false}
                   axisLine={false}
                   tickMargin={8}

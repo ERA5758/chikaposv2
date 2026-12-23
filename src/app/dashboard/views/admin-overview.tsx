@@ -61,6 +61,13 @@ const chartConfig = {
   },
 };
 
+const formatAxisRupiah = (value: number) => {
+  const v = Number(value) || 0;
+  if (v >= 1000000) return `Rp${(v / 1000000).toLocaleString('id-ID', { maximumFractionDigits: 1 })}Jt`;
+  if (v >= 1000) return `Rp${Math.round(v / 1000)}rb`;
+  return `Rp${v}`;
+};
+
 export default function AdminOverview() {
   const { activeStore, updateActiveStore, refreshActiveStore } = useAuth();
   const { dashboardData } = useDashboard();
@@ -436,14 +443,14 @@ export default function AdminOverview() {
 
       <Card>
         <CardHeader>
-          <CardTitle className="font-headline tracking-wider">Pertumbuhan Pendapatan Bulanan</CardTitle>
+          <CardTitle className="font-headline text-xl tracking-wider sm:text-2xl">Pertumbuhan Pendapatan Bulanan</CardTitle>
           <CardDescription>Total pendapatan toko ini selama 6 bulan terakhir.</CardDescription>
         </CardHeader>
         <CardContent>
           <ResponsiveContainer width="100%" height={300}>
-            <LineChart data={monthlyGrowthData}>
+            <LineChart data={monthlyGrowthData} margin={{ top: 5, right: 12, left: 0, bottom: 5 }}>
               <XAxis dataKey="month" stroke="hsl(var(--muted-foreground))" fontSize={12} tickLine={false} axisLine={false} />
-              <YAxis stroke="hsl(var(--muted-foreground))" fontSize={12} tickLine={false} axisLine={false} tickFormatter={(value) => `Rp${Number(value) / 1000000} Jt`} />
+              <YAxis stroke="hsl(var(--muted-foreground))" fontSize={12} tickLine={false} axisLine={false} tickFormatter={formatAxisRupiah} width={52} allowDecimals={false} domain={[0, (dataMax: number) => Math.max(dataMax, 1000)]} />
               <Tooltip
                 contentStyle={{
                   backgroundColor: 'hsl(var(--background))',
