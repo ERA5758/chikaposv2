@@ -10,10 +10,10 @@ rules_version = '2';
 // dan Paguyuban sebelum deploy rules dari mana pun, agar tidak
 // ada aplikasi yang kehilangan perlindungan/aksesnya.
 //
-// Status: versi tiga aplikasi ini BELUM ter-deploy (23 Des 2026).
-// Yang berjalan di project saat ini adalah rules gabungan
-// F&B+retail. Deploy versi ini sekali saja untuk project bersama
-// setelah ditinjau, lalu salin file yang sama ke dua repo Chika.
+// Status: versi tiga aplikasi ini TER-DEPLOY 23 Des 2026.
+// Yang berjalan di project adalah rules gabungan tiga aplikasi;
+// komentar di console diringkas, fungsi/match/allow identik.
+// File identik di repo Paguyuban, chikafnbv2, dan chikaposv2.
 // ============================================================
 //
 // Basis file ini adalah rules gabungan Chika F&B+retail yang
@@ -306,7 +306,7 @@ service cloud.firestore {
           subcollection != 'cashMovements' &&
           subcollection != 'cashierShiftState' &&
           (isSuperAdmin() || isStoreMember(storeId) ||
-            isGroupAdminOfStore(storeId)));
+            isGroupAdminOfStore(storeId));
       }
     }
 
