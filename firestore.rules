@@ -1,43 +1,50 @@
 rules_version = '2';
 
 // ============================================================
-// RULES GABUNGAN TIGA APLIKASI — Chika POS F&B + Chika POS
-// Retail + Paguyuban — SATU project Firebase bersama
-// (kasir-pos-chika-toko-354-1abce, database default).
+// RULES GABUNGAN EMPAT APLIKASI — Chika POS
+// F&B + Chika POS Retail + Paguyuban + Pujasera — SATU project
+// Firebase bersama (kasir-pos-chika-toko-354-1abce, database
+// default).
 //
 // Deploy rules dari repo mana pun MENIMPA rules seluruh project.
 // File ini WAJIB disalin IDENTIK ke repo chikafnbv2, chikaposv2,
-// dan Paguyuban sebelum deploy rules dari mana pun, agar tidak
-// ada aplikasi yang kehilangan perlindungan/aksesnya.
+// Paguyuban, dan Pujasera sebelum deploy rules dari mana pun,
+// agar tidak ada aplikasi yang kehilangan perlindungan/aksesnya.
 //
-// Status: versi tiga aplikasi ini TER-DEPLOY 23 Des 2026.
-// Yang berjalan di project adalah rules gabungan tiga aplikasi;
-// komentar di console diringkas, fungsi/match/allow identik.
-// File identik di repo Paguyuban, chikafnbv2, dan chikaposv2.
+// Status: versi empat aplikasi ini disiapkan 23 Des 2026 untuk
+// di-deploy menggantikan rules gabungan tiga aplikasi.
 // ============================================================
-//
-// Basis file ini adalah rules gabungan Chika F&B+retail yang
-// sudah ter-deploy dan terverifikasi; tambahan Paguyuban hanya:
-// role pujasera_admin/pujasera_cashier, akses grup lewat
+// Basis file ini adalah rules gabungan tiga aplikasi tersebut;
+// tambahan grup (Paguyuban/Pujasera): role
+// pujasera_admin/pujasera_cashier, akses grup lewat
 // pujaseraGroupSlug, dan koleksi antrean lama
 // Pujaseraqueue/PujaseraIndividualQueue (server-only; alur order
 // sekarang diproses API Next.js, bukan antrean Functions).
 // Katalog grup publik berjalan lewat API route (Admin SDK),
 // bukan akses Firestore publik langsung.
 //
-// Kasir per UMKM (23 Des 2026): paguyuban hanya pengelola katalog
-// bersama + anggota + ringkasan. Admin grup TIDAK menulis
-// transaksi, menu, meja, atau pelanggan tenant; ia hanya membaca
-// ringkasan/transaksi grup dan mengaktifkan/menonaktifkan UMKM
-// anggota (isPosEnabled). Role pujasera_cashier adalah peran lama:
-// akunnya dipertahankan, aksesnya hanya baca ringkasan grup.
+// Paguyuban: kasir per UMKM, admin grup hanya katalog bersama +
+// anggota + ringkasan. Pujasera (food court): mode pembayaran
+// diatur pengelola di dokumen grup (paymentMode
+// terpusat|per_tenant, default terpusat); pengelola
+// (pujasera_admin) mengelola katalog, tenant, mode pembayaran,
+// dan QRIS grup; kasir pusat (pujasera_cashier) membaca semua
+// transaksi grup dan menandai lunas pesanan terpusat (hanya
+// field paymentStatus/paidAt/paidBy). Dapur/menu/meja tenant
+// tetap milik tenant. Pembeli pujasera di lokasi: tidak ada
+// pengantaran ke alamat.
 //
 // Model data bersama:
 //   users/{uid}   role admin|cashier|kitchen|superadmin (Chika),
-//                 pujasera_admin|pujasera_cashier (Paguyuban)
+//                 pujasera_admin (pengelola grup)|
+//                 pujasera_cashier (kasir pusat pujasera; peran
+//                 lama di Paguyuban) — Paguyuban vs Pujasera
+//                 dibedakan storeType dokumen user/toko
 //   stores/{id}   adminUids[], pradanaTokenBalance, storeType
-//                 fnb|retail|paguyuban; paguyuban juga
-//                 paguyubanRole group|tenant + pujaseraGroupSlug
+//                 fnb|retail|paguyuban|pujasera; grup/tenant
+//                 juga paguyubanRole group|tenant (nama field
+//                 lama) + pujaseraGroupSlug; dokumen grup
+//                 pujasera juga paymentMode + whatsapp
 //   stores/{id}/{products,customers,transactions,...}
 //   pendingOrders/{id}, catalogSlugs/{slug}, appSettings/{id},
 //   topUpRequests/{id} (root, verifikasi superadmin)
@@ -190,6 +197,10 @@ service cloud.firestore {
           request.resource.data.diff(resource.data)
             .affectedKeys().hasOnly(['isPosEnabled'])) ||
         (isStoreMember(storeId) &&
+          // Kasir pusat tidak mengubah dokumen grup (mode
+          // pembayaran/QRIS hanya pengelola); ia hanya membaca
+          // transaksi grup dan menandai lunas.
+          myUser().role != 'pujasera_cashier' &&
           request.resource.data.pradanaTokenBalance == resource.data.pradanaTokenBalance &&
           request.resource.data.adminUids == resource.data.adminUids &&
           request.resource.data.get('catalogSubscriptionExpiry', '') ==
@@ -269,13 +280,23 @@ service cloud.firestore {
         allow write: if false;
       }
 
-      // Transaksi milik UMKM: admin paguyuban membaca untuk
-      // ringkasan grup, tetapi tidak menulis (bayar/refund/status
-      // dapur dilakukan UMKM pemiliknya lewat kasir/server).
+      // Transaksi milik tenant/UMKM. Pengelola grup + kasir pusat
+      // membaca semua transaksi grupnya. Tulis penuh hanya
+      // anggota toko pemiliknya (dapur/refund/kasir sendiri);
+      // staf grup hanya boleh menandai lunas pesanan pujasera
+      // mode terpusat, terbatas field paymentStatus/paidAt/
+      // paidBy (pesanan Paguyuban/per_tenant tidak punya
+      // paymentMode terpusat, jadi tidak tersentuh aturan ini).
       match /transactions/{documentId} {
         allow read: if isSuperAdmin() || isStoreMember(storeId) ||
-          isGroupAdminOfStore(storeId);
-        allow write: if isSuperAdmin() || isStoreMember(storeId);
+          isGroupMemberOfStore(storeId);
+        allow create, delete: if isSuperAdmin() || isStoreMember(storeId);
+        allow update: if isSuperAdmin() || isStoreMember(storeId) ||
+          (isGroupMemberOfStore(storeId) &&
+            resource.data.get('paymentMode', '') == 'terpusat' &&
+            request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['paymentStatus', 'paidAt', 'paidBy']) &&
+            request.resource.data.paymentStatus in ['lunas', 'belum_lunas']);
       }
 
       // Pelanggan: dokumen grup dikelola admin paguyuban (anggota
