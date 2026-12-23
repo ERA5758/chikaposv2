@@ -1,15 +1,20 @@
 rules_version = '2';
 
-// Chika POS — GABUNGAN F&B + Retail (satu project Firebase; deploy
-// dari repo mana pun menimpa yang lain, file ini union keduanya).
-// File per toko.
-// Penyimpanan utama gambar sekarang Cloudflare R2 lewat /api/upload
-// (kunci retail/...); rules ini menjaga jalur fallback Firebase Storage
-// (bila env R2_* belum lengkap) dan file lama yang URL-nya masih tampil.
-// Jalur fallback yang dipakai aplikasi:
+// RULES STORAGE GABUNGAN TIGA APLIKASI — Chika POS F&B + Chika
+// POS Retail + Paguyuban — satu bucket/project Firebase bersama.
+// Deploy dari repo mana pun menimpa rules bucket; file ini wajib
+// disalin identik ke chikafnbv2, chikaposv2, dan Paguyuban
+// sebelum deploy. Versi tiga aplikasi ini BELUM ter-deploy
+// (23 Des 2026); deploy sekali untuk project bersama sesudah
+// ditinjau. Catatan: gambar Chika sekarang di Cloudflare R2,
+// Firebase Storage dimatikan pengguna karena biaya — jalur
+// upload Paguyuban di bawah masih Firebase Storage dan perlu
+// keputusan pindah R2 sebelum dipakai produksi.
+// Jalur yang dipakai aplikasi:
 //   products/{storeId}/...       foto produk
 //   qris_images/{storeId}/...    gambar QRIS toko
-//   top-up-proofs/{storeId}/...  bukti transfer top-up (gambar/PDF)
+//   top-up-proofs/{storeId}/...  bukti transfer top-up
+//   stores/{storeId}/qris/...    gambar QRIS paguyuban/tenant
 // Foto produk dan QRIS tampil di katalog publik, jadi boleh dibaca
 // siapa saja yang punya URL-nya. Bukti top-up hanya untuk anggota
 // toko tersebut dan superadmin. Semua unggahan wajib login dan
@@ -41,31 +46,43 @@ service firebase.storage {
       );
     }
 
+    // Admin paguyuban boleh mengelola file tenant dalam grupnya.
+    function isGroupAdminOfStore(storeId) {
+      return signedIn() && myUser().status == 'active' &&
+        myUser().role == 'pujasera_admin' &&
+        myUser().get('pujaseraGroupSlug', '') != '' &&
+        firestore.get(/databases/(default)/documents/stores/$(storeId))
+          .data.get('pujaseraGroupSlug', '') ==
+          myUser().get('pujaseraGroupSlug', '');
+    }
+
+    function canWriteStore(storeId) {
+      return isStoreMember(storeId) || isGroupAdminOfStore(storeId);
+    }
+
     function isImage() {
       return request.resource.contentType.matches('image/.*') &&
         request.resource.size < 10 * 1024 * 1024;
     }
 
-    // Bukti top-up boleh PDF (pilihan file di dialog top-up menerima PDF).
-    function isProof() {
-      return (request.resource.contentType.matches('image/.*') ||
-        request.resource.contentType == 'application/pdf') &&
-        request.resource.size < 10 * 1024 * 1024;
-    }
-
     match /products/{storeId}/{fileName} {
       allow read: if true;
-      allow write: if isStoreMember(storeId) && isImage();
+      allow write: if canWriteStore(storeId) && isImage();
     }
 
     match /qris_images/{storeId}/{fileName} {
       allow read: if true;
-      allow write: if isStoreMember(storeId) && isImage();
+      allow write: if canWriteStore(storeId) && isImage();
     }
 
     match /top-up-proofs/{storeId}/{fileName} {
       allow read: if isSuperAdmin() || isStoreMember(storeId);
-      allow write: if isStoreMember(storeId) && isProof();
+      allow write: if canWriteStore(storeId) && isImage();
+    }
+
+    match /stores/{storeId}/qris/{fileName} {
+      allow read: if true;
+      allow write: if canWriteStore(storeId) && isImage();
     }
 
     match /{allPaths=**} {

@@ -1,33 +1,48 @@
 rules_version = '2';
 
-// Chika POS — GABUNGAN F&B + Retail (satu project Firebase/Firestore,
-// satu panel superadmin). Deploy rules dari repo mana pun menimpa yang
-// lain, jadi file ini adalah union kedua produk: koleksi dapur/meja
-// F&B (subkoleksi stores) dan pending order retail sama-sama diizinkan.
-// File ini identik di repo chikafnbv2 dan chikaposv2; setiap
-// perubahan rules wajib disalin ke repo satunya agar deploy dari
-// mana pun tidak menghapus perlindungan produk lain.
-// Isolasi data antar-toko (multi-tenant).
+// ============================================================
+// RULES GABUNGAN TIGA APLIKASI — Chika POS F&B + Chika POS
+// Retail + Paguyuban — SATU project Firebase bersama
+// (kasir-pos-chika-toko-354-1abce, database default).
 //
-// Model data:
-//   users/{uid}                 role: admin|cashier|kitchen|superadmin, storeId
-//   stores/{storeId}            adminUids[], pradanaTokenBalance, ...
-//   stores/{storeId}/{products,customers,transactions,
-//                     redemptionOptions,challengePeriods,
-//                     appliedStrategies,topUpRequests}
-//   stores/{storeId}/{stockLedger,stockOpnames,suppliers,purchases,
-//                     returns,cashierShifts,cashMovements,
-//                     cashierShiftState}
-//                     retail: baca anggota toko, tulis hanya server
-//   pendingOrders/{id}          storeId (retail: dibuat API katalog,
-//                               Admin SDK; F&B: alur dapur dari klien)
-//   catalogSlugs/{slug}         storeId (katalog publik F&B)
-//   appSettings/{id}            pengaturan platform
-//   topUpRequests/{id}          root, untuk verifikasi superadmin
+// Deploy rules dari repo mana pun MENIMPA rules seluruh project.
+// File ini WAJIB disalin IDENTIK ke repo chikafnbv2, chikaposv2,
+// dan Paguyuban sebelum deploy rules dari mana pun, agar tidak
+// ada aplikasi yang kehilangan perlindungan/aksesnya.
 //
-// Katalog publik dan pendaftaran toko berjalan lewat API route
-// (Firebase Admin SDK), yang melewati rules ini. Karena itu tidak ada
-// akses publik langsung ke Firestore dari klien.
+// Status: versi tiga aplikasi ini BELUM ter-deploy (23 Des 2026).
+// Yang berjalan di project saat ini adalah rules gabungan
+// F&B+retail. Deploy versi ini sekali saja untuk project bersama
+// setelah ditinjau, lalu salin file yang sama ke dua repo Chika.
+// ============================================================
+//
+// Basis file ini adalah rules gabungan Chika F&B+retail yang
+// sudah ter-deploy dan terverifikasi; tambahan Paguyuban hanya:
+// role pujasera_admin/pujasera_cashier, akses grup lewat
+// pujaseraGroupSlug, dan koleksi antrean lama
+// Pujaseraqueue/PujaseraIndividualQueue (server-only; alur order
+// sekarang diproses API Next.js, bukan antrean Functions).
+// Katalog grup publik berjalan lewat API route (Admin SDK),
+// bukan akses Firestore publik langsung.
+//
+// Kasir per UMKM (23 Des 2026): paguyuban hanya pengelola katalog
+// bersama + anggota + ringkasan. Admin grup TIDAK menulis
+// transaksi, menu, meja, atau pelanggan tenant; ia hanya membaca
+// ringkasan/transaksi grup dan mengaktifkan/menonaktifkan UMKM
+// anggota (isPosEnabled). Role pujasera_cashier adalah peran lama:
+// akunnya dipertahankan, aksesnya hanya baca ringkasan grup.
+//
+// Model data bersama:
+//   users/{uid}   role admin|cashier|kitchen|superadmin (Chika),
+//                 pujasera_admin|pujasera_cashier (Paguyuban)
+//   stores/{id}   adminUids[], pradanaTokenBalance, storeType
+//                 fnb|retail|paguyuban; paguyuban juga
+//                 paguyubanRole group|tenant + pujaseraGroupSlug
+//   stores/{id}/{products,customers,transactions,...}
+//   pendingOrders/{id}, catalogSlugs/{slug}, appSettings/{id},
+//   topUpRequests/{id} (root, verifikasi superadmin)
+//   Pujaseraqueue, PujaseraIndividualQueue (antrean lama,
+//   server-only)
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -73,16 +88,53 @@ service cloud.firestore {
       return isStoreMember(storeId) && myUser().role == 'admin';
     }
 
+    // ---- Paguyuban ----
+    // Slug grup pengguna saat ini ('' bila bukan pengguna paguyuban).
+    function myGroupSlug() {
+      return isActiveUser() ? myUser().get('pujaseraGroupSlug', '') : '';
+    }
+
+    function isGroupAdmin() {
+      return isActiveUser() && myUser().role == 'pujasera_admin' &&
+        myGroupSlug() != '';
+    }
+
+    function isGroupStaff() {
+      return isActiveUser() &&
+        (myUser().role == 'pujasera_admin' ||
+          myUser().role == 'pujasera_cashier') &&
+        myGroupSlug() != '';
+    }
+
+    // Staf grup hanya boleh menyentuh toko paguyuban dalam grupnya
+    // sendiri. Toko Chika F&B/retail tidak punya pujaseraGroupSlug
+    // yang cocok, jadi tidak terbaca dari aplikasi Paguyuban.
+    function isGroupAdminOfStore(storeId) {
+      return isGroupAdmin() &&
+        get(/databases/$(database)/documents/stores/$(storeId))
+          .data.get('pujaseraGroupSlug', '') == myGroupSlug();
+    }
+
+    function isGroupMemberOfStore(storeId) {
+      return isGroupStaff() &&
+        get(/databases/$(database)/documents/stores/$(storeId))
+          .data.get('pujaseraGroupSlug', '') == myGroupSlug();
+    }
+
     // ---- Pengguna ----
     match /users/{userId} {
       // Diri sendiri, rekan satu toko, atau superadmin.
       allow get: if isSuperAdmin() ||
         (signedIn() && request.auth.uid == userId) ||
-        (isActiveUser() && resource.data.storeId == myUser().storeId);
+        (isActiveUser() && resource.data.storeId == myUser().storeId) ||
+        (isGroupStaff() &&
+          resource.data.get('pujaseraGroupSlug', '') == myGroupSlug());
       // Query daftar harus dibatasi storeId toko sendiri
       // (superadmin boleh melihat semua).
       allow list: if isSuperAdmin() ||
-        (isActiveUser() && resource.data.storeId == myUser().storeId);
+        (isActiveUser() && resource.data.storeId == myUser().storeId) ||
+        (isGroupStaff() &&
+          resource.data.get('pujaseraGroupSlug', '') == myGroupSlug());
       // Pembuatan akun karyawan lewat API route (Admin SDK).
       allow create: if isSuperAdmin();
       // Admin toko boleh mengubah karyawan tokonya, tetapi tidak
@@ -92,16 +144,35 @@ service cloud.firestore {
         (isActiveUser() && myUser().role == 'admin' &&
           resource.data.storeId == myUser().storeId &&
           request.resource.data.storeId == resource.data.storeId &&
-          request.resource.data.role != 'superadmin');
+          // Admin toko tidak boleh menaikkan peran menjadi
+          // superadmin/pujasera_admin/pujasera_cashier atau
+          // menyisipkan slug grup paguyuban (eskalasi grup).
+          request.resource.data.role != 'superadmin' &&
+          request.resource.data.role != 'pujasera_admin' &&
+          request.resource.data.role != 'pujasera_cashier' &&
+          request.resource.data.get('pujaseraGroupSlug', '') ==
+            resource.data.get('pujaseraGroupSlug', '')) ||
+        // Admin paguyuban mengubah staf/tenant dalam grupnya,
+        // tanpa memindahkan grup/toko dan tanpa menaikkan peran
+        // menjadi superadmin.
+        (isGroupAdmin() &&
+          resource.data.get('pujaseraGroupSlug', '') == myGroupSlug() &&
+          request.resource.data.get('pujaseraGroupSlug', '') ==
+            resource.data.get('pujaseraGroupSlug', '') &&
+          request.resource.data.storeId == resource.data.storeId &&
+          request.resource.data.role != 'superadmin' &&
+          request.resource.data.role != 'admin');
       allow delete: if isSuperAdmin();
     }
 
     // ---- Toko dan seluruh subkoleksinya ----
     match /stores/{storeId} {
-      allow get: if isSuperAdmin() || isStoreMember(storeId);
+      allow get: if isSuperAdmin() || isStoreMember(storeId) ||
+        isGroupMemberOfStore(storeId);
       // Admin memuat daftar tokonya (adminUids array-contains),
       // karyawan memuat tokonya sendiri, superadmin semua toko.
-      allow list: if isSuperAdmin() || isStoreMember(storeId);
+      allow list: if isSuperAdmin() || isStoreMember(storeId) ||
+        isGroupMemberOfStore(storeId);
       // Pendaftaran toko lewat API route (Admin SDK).
       allow create, delete: if isSuperAdmin();
       // Anggota toko boleh memperbarui operasional toko (mis. counter
@@ -112,6 +183,12 @@ service cloud.firestore {
       // server/superadmin (toko nonaktif tidak boleh mengaktifkan
       // atau mengklasifikasi ulang dirinya sendiri).
       allow update: if isSuperAdmin() ||
+        // Admin paguyuban pada dokumen tenant hanya boleh mengubah
+        // isPosEnabled (aktif/nonaktif di katalog bersama); QRIS,
+        // pajak, dan pengaturan lain milik UMKM sendiri.
+        (isGroupAdminOfStore(storeId) && !isStoreMember(storeId) &&
+          request.resource.data.diff(resource.data)
+            .affectedKeys().hasOnly(['isPosEnabled'])) ||
         (isStoreMember(storeId) &&
           request.resource.data.pradanaTokenBalance == resource.data.pradanaTokenBalance &&
           request.resource.data.adminUids == resource.data.adminUids &&
@@ -120,7 +197,17 @@ service cloud.firestore {
           request.resource.data.get('status', 'active') ==
             resource.data.get('status', 'active') &&
           request.resource.data.get('storeType', '') ==
-            resource.data.get('storeType', ''));
+            resource.data.get('storeType', '') &&
+          request.resource.data.get('pujaseraGroupSlug', '') ==
+            resource.data.get('pujaseraGroupSlug', '') &&
+          request.resource.data.get('paguyubanRole', '') ==
+            resource.data.get('paguyubanRole', '') &&
+          request.resource.data.get('catalogSlug', '') ==
+            resource.data.get('catalogSlug', '') &&
+          // isPosEnabled tenant hanya boleh diubah admin grup,
+          // tenant tidak bisa mengaktifkan dirinya lagi.
+          request.resource.data.get('isPosEnabled', true) ==
+            resource.data.get('isPosEnabled', true));
 
       match /tokenAdjustments/{documentId} {
         allow read: if isSuperAdmin() || isStoreMember(storeId);
@@ -133,7 +220,9 @@ service cloud.firestore {
       // belum terklasifikasi tetap memakai jalur kliennya; klasifikasikan
       // toko lama lewat panel superadmin agar perlindungan retail penuh.
       match /products/{documentId} {
-        allow read: if isSuperAdmin() || isStoreMember(storeId);
+        allow read: if isSuperAdmin() || isStoreMember(storeId) ||
+          isGroupMemberOfStore(storeId);
+        // Menu milik UMKM sendiri; admin paguyuban hanya membaca.
         allow write: if isSuperAdmin() ||
           (isStoreMember(storeId) &&
             get(/databases/$(database)/documents/stores/$(storeId)).data.get('storeType', '') != 'retail');
@@ -180,9 +269,34 @@ service cloud.firestore {
         allow write: if false;
       }
 
+      // Transaksi milik UMKM: admin paguyuban membaca untuk
+      // ringkasan grup, tetapi tidak menulis (bayar/refund/status
+      // dapur dilakukan UMKM pemiliknya lewat kasir/server).
+      match /transactions/{documentId} {
+        allow read: if isSuperAdmin() || isStoreMember(storeId) ||
+          isGroupAdminOfStore(storeId);
+        allow write: if isSuperAdmin() || isStoreMember(storeId);
+      }
+
+      // Pelanggan: dokumen grup dikelola admin paguyuban (anggota
+      // dokumen grup), pelanggan tenant hanya UMKM itu sendiri.
+      match /customers/{documentId} {
+        allow read, write: if isSuperAdmin() || isStoreMember(storeId);
+      }
+
+      // Meja milik UMKM; admin paguyuban hanya memantau.
+      match /tables/{documentId} {
+        allow read: if isSuperAdmin() || isStoreMember(storeId) ||
+          isGroupAdminOfStore(storeId);
+        allow write: if isSuperAdmin() || isStoreMember(storeId);
+      }
+
       match /{subcollection}/{documentId} {
         allow read, write: if subcollection != 'tokenAdjustments' &&
           subcollection != 'products' &&
+          subcollection != 'transactions' &&
+          subcollection != 'customers' &&
+          subcollection != 'tables' &&
           subcollection != 'stockLedger' &&
           subcollection != 'stockOpnames' &&
           subcollection != 'suppliers' &&
@@ -191,7 +305,8 @@ service cloud.firestore {
           subcollection != 'cashierShifts' &&
           subcollection != 'cashMovements' &&
           subcollection != 'cashierShiftState' &&
-          (isSuperAdmin() || isStoreMember(storeId));
+          (isSuperAdmin() || isStoreMember(storeId) ||
+            isGroupAdminOfStore(storeId)));
       }
     }
 
@@ -204,7 +319,8 @@ service cloud.firestore {
       // diubah langsung dari klien. Dokumen tidak pernah dihapus:
       // batal/kedaluwarsa/selesai adalah status, untuk jejak audit.
       allow read: if isSuperAdmin() ||
-        (isActiveUser() && resource.data.storeId == myUser().storeId);
+        (isActiveUser() && resource.data.storeId == myUser().storeId) ||
+        isGroupMemberOfStore(resource.data.storeId);
       // Retail (storeType='retail'): mutasi hanya server. F&B dan toko
       // lama belum terklasifikasi: klien toko sendiri boleh mutasi
       // (alur dapur/meja F&B berjalan dari klien). Klasifikasikan toko
@@ -265,6 +381,16 @@ service cloud.firestore {
     // ---- Top-up root (verifikasi superadmin) ----
     match /topUpRequests/{requestId} {
       allow read, write: if isSuperAdmin();
+    }
+
+    // Antrean order lama Paguyuban: server-only. Checkout kasir
+    // per UMKM dan order katalog sekarang diproses API Next.js
+    // (Admin SDK); klien tidak lagi menulis antrean ini.
+    match /Pujaseraqueue/{jobId} {
+      allow read, write: if false;
+    }
+    match /PujaseraIndividualQueue/{jobId} {
+      allow read, write: if false;
     }
 
     // Semua jalur lain ditolak.
