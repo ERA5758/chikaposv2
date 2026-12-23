@@ -148,7 +148,7 @@ function DashboardContent() {
       <MobileDock pradanaTokenBalance={pradanaTokenBalance} />
       <SidebarInset>
         <Header title={getTitle()} view={view} />
-        <main className="flex min-w-0 flex-1 flex-col gap-4 p-3 pb-28 [&>*]:min-w-0 [&>*]:max-w-full sm:p-4 sm:pb-28 lg:gap-6 lg:p-6">
+        <main className="flex w-full min-w-0 max-w-full flex-1 flex-col gap-4 overflow-x-clip p-3 pb-28 [&>*]:min-w-0 [&>*]:max-w-full sm:p-4 sm:pb-28 lg:gap-6 lg:p-6">
           {currentUser ? renderView() : <DashboardSkeleton />}
         </main>
       </SidebarInset>

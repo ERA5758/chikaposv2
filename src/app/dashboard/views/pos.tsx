@@ -604,9 +604,9 @@ export default function POS({ onPrintRequest }: POSProps) {
 
   return (
     <>
-      <div className="grid flex-1 items-start gap-4 lg:grid-cols-3 xl:grid-cols-5 non-printable">
-        <div className="lg:col-span-2 xl:col-span-3">
-          <Card>
+      <div className="grid w-full min-w-0 max-w-full flex-1 items-start gap-4 lg:grid-cols-3 xl:grid-cols-5 non-printable [&>*]:min-w-0">
+        <div className="min-w-0 max-w-full lg:col-span-2 xl:col-span-3">
+          <Card className="min-w-0 max-w-full overflow-hidden">
             <CardHeader className="border-b">
               <div className="relative flex items-center gap-2">
                 <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
@@ -623,7 +623,7 @@ export default function POS({ onPrintRequest }: POSProps) {
                 </Button>
               </div>
             </CardHeader>
-            <ScrollArea className="h-[calc(100vh-220px)]">
+            <ScrollArea className="h-[calc(100vh-220px)] w-full max-w-full">
               <CardContent className="p-3 sm:p-4">
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-3 xl:grid-cols-4 gap-2.5 sm:gap-3 [&>*]:min-w-0">
                   {isLoading ? (
@@ -677,8 +677,8 @@ export default function POS({ onPrintRequest }: POSProps) {
             </ScrollArea>
           </Card>
         </div>
-        <div className="xl:col-span-2">
-          <Card>
+        <div className="min-w-0 max-w-full xl:col-span-2">
+          <Card className="min-w-0 max-w-full overflow-hidden">
             <CardHeader>
               <CardTitle className="font-headline tracking-wider">
                 {activePendingOrder ? `Pelunasan ${activePendingOrder.orderCode ?? 'Pesanan Tertunda'}` : 'Pesanan Baru'}
