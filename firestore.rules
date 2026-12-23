@@ -295,7 +295,7 @@ service cloud.firestore {
           (isGroupMemberOfStore(storeId) &&
             resource.data.get('paymentMode', '') == 'terpusat' &&
             request.resource.data.diff(resource.data).affectedKeys()
-              .hasOnly(['paymentStatus', 'paidAt', 'paidBy']) &&
+              .hasOnly(['paymentStatus', 'paidAt', 'paidBy', 'settledAt', 'settledBy']) &&
             request.resource.data.paymentStatus in ['lunas', 'belum_lunas']);
       }
 
