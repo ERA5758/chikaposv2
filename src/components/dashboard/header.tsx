@@ -2,6 +2,7 @@
 
 import { AIHint } from './ai-hint';
 import { aiFeatures } from '@/lib/ai-features';
+import { PushNotificationButton } from './push-notification-button';
 
 export function Header({
   title,
@@ -22,6 +23,7 @@ export function Header({
             {title}
           </h1>
         </div>
+        <PushNotificationButton />
       </div>
       {aiFeatureInfo && (
          <div className='pb-4'>

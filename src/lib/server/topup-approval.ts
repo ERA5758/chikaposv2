@@ -1,5 +1,6 @@
 import { FieldValue, type Firestore } from 'firebase-admin/firestore';
 import { writeAuditLog } from '@/lib/server/superadmin';
+import { pushToUser } from '@/lib/server/web-push';
 
 // Satu-satunya jalur approve/reject top-up, dipakai panel superadmin
 // dan verifikasi otomatis mutasi GoPay. Transaksional: status pending
@@ -14,6 +15,9 @@ export interface TopUpDecisionResult {
   storeId?: string;
   tokensToAdd?: number;
   newStatus?: string;
+  userId?: string;
+  totalAmount?: number;
+  storeName?: string;
 }
 
 export async function decideTopUp(
@@ -83,7 +87,15 @@ export async function decideTopUp(
         });
       }
     }
-    return { status: 200, storeId: request.storeId, tokensToAdd: request.tokensToAdd, newStatus } as TopUpDecisionResult;
+    return {
+      status: 200,
+      storeId: request.storeId,
+      tokensToAdd: request.tokensToAdd,
+      newStatus,
+      userId: request.userId,
+      totalAmount: request.totalAmount,
+      storeName: request.storeName,
+    } as TopUpDecisionResult;
   });
 
   if (result.status === 200) {
@@ -92,6 +104,19 @@ export async function decideTopUp(
       storeId: result.storeId,
       tokensToAdd: result.tokensToAdd,
       ...(extra.mutationId ? { mutationId: extra.mutationId, autoVerified: true } : {}),
+    });
+  }
+  // Web Push ke pengaju top-up (di samping notifikasi WhatsApp yang
+  // sudah ada). Env VAPID kosong = dilewati diam-diam di pushToUser.
+  if (result.status === 200 && decision === 'approve' && result.userId) {
+    await pushToUser(db, result.userId, {
+      title: 'Top-up token berhasil',
+      body:
+        `Top-up Rp ${(Number(result.totalAmount) || 0).toLocaleString('id-ID')} lunas, ` +
+        `+${(Number(result.tokensToAdd) || 0).toLocaleString('id-ID')} token masuk` +
+        (result.storeName ? ` untuk ${result.storeName}.` : '.'),
+      url: '/dashboard',
+      tag: `topup-${requestId}`,
     });
   }
   return result;

@@ -3,7 +3,7 @@
 // langsung tampil; cache hanya cadangan saat offline. Aset statis
 // Next.js yang immutable boleh cache-first. Versi cache dinaikkan
 // setiap strategi berubah agar cache lama terhapus.
-const CACHE_NAME = 'chika-pos-cache-v2';
+const CACHE_NAME = 'chika-pos-cache-v3';
 const OFFLINE_URLS = ['/offline.html', '/manifest.json', '/icon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -66,6 +66,43 @@ self.addEventListener('fetch', (event) => {
         if (cached) return cached;
         if (request.mode === 'navigate') return caches.match('/offline.html');
         throw new Error('offline');
+      }),
+  );
+});
+
+// Web Push: tampilkan notifikasi pesanan/top-up dari server.
+self.addEventListener('push', (event) => {
+  let data = {};
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch (e) {
+    data = { title: 'Chika POS', body: event.data ? event.data.text() : '' };
+  }
+  const title = data.title || 'Chika POS';
+  const options = {
+    body: data.body || '',
+    icon: '/icons/icon-192.png',
+    badge: '/icons/icon-192.png',
+    tag: data.tag || undefined,
+    data: { url: data.url || '/dashboard' },
+  };
+  event.waitUntil(self.registration.showNotification(title, options));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetUrl = (event.notification.data && event.notification.data.url) || '/dashboard';
+  event.waitUntil(
+    self.clients
+      .matchAll({ type: 'window', includeUncontrolled: true })
+      .then((clientList) => {
+        for (const client of clientList) {
+          if (new URL(client.url).origin === self.location.origin && 'focus' in client) {
+            if ('navigate' in client) client.navigate(targetUrl);
+            return client.focus();
+          }
+        }
+        return self.clients.openWindow(targetUrl);
       }),
   );
 });

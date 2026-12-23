@@ -5,6 +5,7 @@ import {
   createPendingOrderWithReservation,
   PendingOrderApiError,
 } from '@/lib/server/pending-orders';
+import { pushToStore } from '@/lib/server/web-push';
 
 // Pesanan katalog publik → pending order retail + reservasi stok.
 //
@@ -51,6 +52,15 @@ export async function POST(req: NextRequest) {
       notes: typeof notes === 'string' ? notes : '',
       source: 'katalog',
       requireCatalogSubscription: true,
+    });
+
+    // Web Push ke staf toko tujuan (admin/kasir yang mengaktifkan
+    // notifikasi). Env VAPID kosong = dilewati diam-diam.
+    await pushToStore(db, storeId, {
+      title: 'Pesanan katalog baru',
+      body: `${sanitizedCustomer.name} \u2022 Rp ${created.validated.totalAmount.toLocaleString('id-ID')}${created.orderCode ? ` (${created.orderCode})` : ''}`,
+      url: '/dashboard',
+      tag: `order-${created.orderId}`,
     });
 
     return NextResponse.json({
