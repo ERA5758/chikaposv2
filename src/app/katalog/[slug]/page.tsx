@@ -7,7 +7,7 @@ import type { Store as StoreType, Product, ProductCategory, RedemptionOption, Cu
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from '@/components/ui/card';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import Image from 'next/image';
-import { Store, PackageX, MessageCircle, Sparkles, Send, Loader, Gift, ShoppingCart, PlusCircle, MinusCircle, XCircle, LogIn, UserCircle, LogOut, Crown, Coins, Receipt, Percent, HandCoins, MessageSquare, Car, Footprints, ShoppingBag, QrCode, Info } from 'lucide-react';
+import { Store, PackageX, MessageCircle, Sparkles, Send, Loader, Gift, ShoppingCart, PlusCircle, MinusCircle, XCircle, LogIn, UserCircle, LogOut, Crown, Coins, Receipt, Percent, HandCoins, MessageSquare, Car, Footprints, ShoppingBag, QrCode, Info, Search, History, LayoutGrid, Rows3 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetFooter, SheetTrigger, SheetClose } from '@/components/ui/sheet';
@@ -475,6 +475,9 @@ export default function CatalogPage() {
     const [currentProductContext, setCurrentProductContext] = React.useState<ProductInfo | null>(null);
 
     const [selectedCategory, setSelectedCategory] = React.useState<string | null>(null);
+    const [searchQuery, setSearchQuery] = React.useState('');
+    const [gridCols, setGridCols] = React.useState<'1' | '2'>('2');
+    const changeGridCols = (cols: '1' | '2') => { setGridCols(cols); try { localStorage.setItem('paguyuban-katalog-grid', cols); } catch { /* abaikan */ } };
     const [cart, setCart] = React.useState<CartItem[]>([]);
     const [selectedVariantByProduct, setSelectedVariantByProduct] = React.useState<Record<string, string>>({});
     const [isSubmittingOrder, setIsSubmittingOrder] = React.useState(false);
@@ -501,6 +504,7 @@ export default function CatalogPage() {
 
     React.useEffect(() => {
         // This effect runs only on the client
+        try { const savedGrid = localStorage.getItem('paguyuban-katalog-grid'); if (savedGrid === '1' || savedGrid === '2') setGridCols(savedGrid); } catch { /* abaikan */ }
         const savedSession = localStorage.getItem(sessionKey);
         if (savedSession) {
             try {
@@ -872,13 +876,24 @@ export default function CatalogPage() {
     }, [products]);
 
     const filteredProducts = React.useMemo(() => {
+        const q = searchQuery.trim().toLowerCase();
+        const searched = q
+            ? products.filter(p =>
+                p.name.toLowerCase().includes(q) ||
+                (p.category || '').toLowerCase().includes(q) ||
+                (p.description || '').toLowerCase().includes(q))
+            : products;
         if (!selectedCategory || selectedCategory === 'Semua') {
-            return groupProducts(products);
+            return groupProducts(searched);
         }
-        return {
-            [selectedCategory]: products.filter(p => p.category === selectedCategory)
-        };
-    }, [products, selectedCategory]);
+        const inCategory = searched.filter(p => p.category === selectedCategory);
+        return inCategory.length > 0 ? { [selectedCategory]: inCategory } : {};
+    }, [products, selectedCategory, searchQuery]);
+
+    const visibleProductCount = React.useMemo(
+        () => Object.values(filteredProducts).reduce((total, list) => total + list.length, 0),
+        [filteredProducts],
+    );
 
     if (isLoading) {
         return (
@@ -904,81 +919,113 @@ export default function CatalogPage() {
         <>
         <Sheet>
         <div className="min-h-screen bg-background">
-            <header className="p-4 border-b text-center sticky top-0 bg-background/80 backdrop-blur-sm z-10">
-                <div className="flex justify-between items-center container mx-auto max-w-4xl">
-                     <div className="w-24 text-left">
-                        {loggedInCustomer && (
-                            <Button variant="ghost" size="sm" onClick={handleLogout} className="text-muted-foreground">
-                                <LogOut className="mr-2 h-4 w-4" />
-                                Keluar
-                            </Button>
-                        )}
-                    </div>
-                    <div className='text-center'>
-                         <h1 className="text-3xl font-headline tracking-wider font-bold">{store.name}</h1>
-                         <p className="text-muted-foreground">{store.location}</p>
-                    </div>
-                     <div className="w-24 text-right">
-                        {loggedInCustomer ? (
-                            <Popover>
-                                <PopoverTrigger asChild>
-                                    <div className='text-sm font-semibold flex items-center justify-end gap-2 cursor-pointer' role="button">
-                                        <UserCircle className="h-5 w-5" />
-                                        <span className='truncate'>{loggedInCustomer.name.split(' ')[0]}</span>
-                                    </div>
-                                </PopoverTrigger>
-                                <PopoverContent className="w-auto p-4 mr-4 space-y-2">
-                                    <h4 className="font-medium leading-none">{loggedInCustomer.name}</h4>
-                                    <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                                        <Coins className="h-4 w-4 text-primary" /> Poin Anda: <span className="font-bold text-primary">{loggedInCustomer.loyaltyPoints}</span>
-                                    </div>
-                                    <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                                        <Crown className="h-4 w-4 text-amber-500" /> Tier: <span className="font-bold text-foreground">{loggedInCustomer.memberTier}</span>
-                                    </div>
-                                </PopoverContent>
-                            </Popover>
-                        ) : (
-                            <Button variant="outline" size="sm" onClick={() => setIsAuthDialogOpen(true)}>
-                                <LogIn className="mr-2 h-4 w-4" />
-                                Login
-                            </Button>
-                        )}
+            <header className="border-b px-4 py-4">
+                <div className="container mx-auto w-full min-w-0 max-w-4xl">
+                    <h1 className="break-words text-center text-2xl font-headline font-bold tracking-wider sm:text-3xl">{store.name}</h1>
+                    {store.location && <p className="mt-1 text-center text-sm text-muted-foreground">{store.location}</p>}
+                    {(store.description || store.businessDescription) && (
+                        <p className="mt-1 line-clamp-2 text-center text-xs text-muted-foreground sm:text-sm">{store.description || store.businessDescription}</p>
+                    )}
+                    <div className="mt-3 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                            {activeOrder && (
+                                <Button variant="ghost" size="sm" className="px-2" onClick={() => document.getElementById('pesanan-saya')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>
+                                    <History className="mr-1.5 h-4 w-4 shrink-0" /> Pesanan Saya
+                                </Button>
+                            )}
+                        </div>
+                        <div className="min-w-0 shrink-0">
+                            {loggedInCustomer ? (
+                                <Popover>
+                                    <PopoverTrigger asChild>
+                                        <div className='flex cursor-pointer items-center justify-end gap-1.5 text-sm font-semibold' role="button">
+                                            <UserCircle className="h-5 w-5 shrink-0" />
+                                            <span className='max-w-24 truncate'>{loggedInCustomer.name.split(' ')[0]}</span>
+                                        </div>
+                                    </PopoverTrigger>
+                                    <PopoverContent className="mr-4 w-auto space-y-2 p-4">
+                                        <h4 className="font-medium leading-none">{loggedInCustomer.name}</h4>
+                                        <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                                            <Coins className="h-4 w-4 text-primary" /> Poin Anda: <span className="font-bold text-primary">{loggedInCustomer.loyaltyPoints}</span>
+                                        </div>
+                                        <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                                            <Crown className="h-4 w-4 text-amber-500" /> Tier: <span className="font-bold text-foreground">{loggedInCustomer.memberTier}</span>
+                                        </div>
+                                        <Separator/>
+                                        <Button variant="ghost" size="sm" onClick={handleLogout} className="h-auto w-full justify-start p-0 text-destructive">
+                                            <LogOut className="mr-2 h-4 w-4" /> Keluar
+                                        </Button>
+                                    </PopoverContent>
+                                </Popover>
+                            ) : (
+                                <Button variant="outline" size="sm" onClick={() => setIsAuthDialogOpen(true)}>
+                                    <LogIn className="mr-2 h-4 w-4" /> Login
+                                </Button>
+                            )}
+                        </div>
                     </div>
                 </div>
             </header>
 
-            <main className="container mx-auto max-w-4xl p-4 md:p-8">
+            <main className="container mx-auto w-full min-w-0 max-w-4xl overflow-x-clip p-4 pb-28 md:p-8 md:pb-28">
                  {activeOrder ? (
-                    <OrderStatusCard order={activeOrder} onComplete={handleCompleteOrder} />
+                    <div id="pesanan-saya" className="scroll-mt-4">
+                        <OrderStatusCard order={activeOrder} onComplete={handleCompleteOrder} />
+                    </div>
                  ) : (
                     <PromotionSection promotions={promotions} />
                  )}
 
                 {products.length > 0 && (
-                    <div className="mb-8">
-                        <ScrollArea className="w-full whitespace-nowrap">
-                             <div className="flex space-x-2 pb-4">
-                                {categories.map(category => (
-                                    <Button
-                                        key={category}
-                                        variant={(selectedCategory === category || (selectedCategory === null && category === 'Semua')) ? 'default' : 'outline'}
-                                        onClick={() => setSelectedCategory(category === 'Semua' ? null : category)}
-                                        className="shrink-0"
-                                    >
-                                        {category}
-                                    </Button>
-                                ))}
-                            </div>
-                        </ScrollArea>
+                    <>
+                    <div className="sticky top-0 z-10 -mx-4 space-y-3 bg-background/95 px-4 py-3 backdrop-blur-sm md:-mx-8 md:px-8">
+                        <div className="relative">
+                            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                            <Input
+                                value={searchQuery}
+                                onChange={(e) => setSearchQuery(e.target.value)}
+                                placeholder="Cari produk… mis. sepatu, baju, tas"
+                                className="w-full pl-9"
+                                aria-label="Cari produk"
+                            />
+                        </div>
+                        <div className="flex max-w-full gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Filter kategori">
+                            {categories.map(category => (
+                                <Button
+                                    key={category}
+                                    size="sm"
+                                    variant={(selectedCategory === category || (selectedCategory === null && category === 'Semua')) ? 'default' : 'outline'}
+                                    onClick={() => setSelectedCategory(category === 'Semua' ? null : category)}
+                                    className="shrink-0 rounded-full"
+                                >
+                                    {category}
+                                </Button>
+                            ))}
+                        </div>
                     </div>
+                    <div className="mb-6 mt-3 flex items-center justify-between gap-2">
+                        <p className="min-w-0 text-sm text-muted-foreground">
+                            Menampilkan {visibleProductCount} produk
+                            {selectedCategory && selectedCategory !== 'Semua' ? ` — ${selectedCategory}` : ''}.
+                        </p>
+                        <div className="flex shrink-0 items-center gap-0.5 rounded-full border p-0.5" role="group" aria-label="Pilihan tampilan grid">
+                            <Button type="button" size="sm" variant={gridCols === '1' ? 'default' : 'ghost'} className="h-8 rounded-full px-2.5" aria-pressed={gridCols === '1'} title="Tampilan 1 kolom" onClick={() => changeGridCols('1')}>
+                                <Rows3 className="h-4 w-4" /><span className="sr-only">1 kolom</span>
+                            </Button>
+                            <Button type="button" size="sm" variant={gridCols === '2' ? 'default' : 'ghost'} className="h-8 rounded-full px-2.5" aria-pressed={gridCols === '2'} title="Tampilan 2 kolom" onClick={() => changeGridCols('2')}>
+                                <LayoutGrid className="h-4 w-4" /><span className="sr-only">2 kolom</span>
+                            </Button>
+                        </div>
+                    </div>
+                    </>
                 )}
 
-                 {products.length > 0 ? (
+                 {visibleProductCount > 0 ? (
                     <div className="space-y-12">
                         {Object.entries(filteredProducts).map(([category, productsInCategory]) => (
                             <section key={category} id={category.replace(/\s+/g, '-')}>
-                                <h2 className="text-2xl font-bold font-headline mb-6 border-b-2 border-primary pb-2">{category}</h2>
-                                <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
+                                <h2 className="mb-6 break-words border-b-2 border-primary pb-2 font-headline text-2xl font-bold">{category}</h2>
+                                <div className={gridCols === '2' ? 'grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3' : 'mx-auto grid w-full max-w-xl grid-cols-1 gap-4'}>
                                     {productsInCategory.map(product => {
                                         const variant = selectedVariant(product);
                                         const unit = sellableUnit(product, variant?.id ?? null);
@@ -993,8 +1040,8 @@ export default function CatalogPage() {
                                         }) : null;
                                         const totalAvailable = hasVariants(product) ? productAvailableStock(product) : product.stock;
                                         return (
-                                        <Card key={product.id} className="overflow-hidden group flex flex-col">
-                                            <div className="relative aspect-square cursor-pointer" onClick={() => setSelectedProductDetail(product)}>
+                                        <Card key={product.id} className="group flex min-w-0 flex-col overflow-hidden">
+                                            <div className={gridCols === '2' ? 'relative aspect-[4/3] cursor-pointer' : 'relative aspect-[16/10] cursor-pointer'} onClick={() => setSelectedProductDetail(product)}>
                                                 <Image src={product.imageUrl} alt={product.name} fill className="object-cover transition-transform group-hover:scale-105" unoptimized/>
                                                 {totalAvailable === 0 && (
                                                     <div className="absolute inset-0 bg-black/60 flex items-center justify-center">
@@ -1008,19 +1055,22 @@ export default function CatalogPage() {
                                                     <Info className="h-5 w-5 text-muted-foreground"/>
                                                 </div>
                                             </div>
-                                            <CardHeader className="flex-grow p-4">
-                                                <CardTitle className="text-base font-semibold">{product.name}</CardTitle>
-                                                <CardDescription className="text-primary font-semibold text-sm">
+                                            <CardHeader className="flex-grow space-y-1 p-3 pb-0 sm:p-6 sm:pb-0">
+                                                {product.category && (
+                                                    <p className="mb-1 inline-flex max-w-full truncate rounded-full bg-secondary px-2 py-0.5 text-[10px] font-semibold text-secondary-foreground sm:text-xs">{product.category}</p>
+                                                )}
+                                                <CardTitle className="line-clamp-2 text-sm leading-snug sm:text-lg">{product.name}</CardTitle>
+                                                <CardDescription className="text-sm font-bold text-primary sm:text-base">
                                                     Rp {(resolved?.price ?? productDisplayPrice(product)).toLocaleString('id-ID')}
                                                     {resolved && resolved.normalPrice > resolved.price && (
-                                                        <span className="ml-2 text-muted-foreground line-through">Rp {resolved.normalPrice.toLocaleString('id-ID')}</span>
+                                                        <span className="ml-1 text-xs font-normal text-muted-foreground line-through sm:ml-2 sm:text-sm">Rp {resolved.normalPrice.toLocaleString('id-ID')}</span>
                                                     )}
                                                 </CardDescription>
                                                 {resolved && priceSourceLabel(resolved.source) && (
-                                                    <Badge variant="secondary" className="mt-1 w-fit">{priceSourceLabel(resolved.source)}</Badge>
+                                                    <Badge variant="secondary" className="mt-1 w-fit max-w-full truncate text-[10px] sm:text-xs">{priceSourceLabel(resolved.source)}</Badge>
                                                 )}
                                                 {unit && unit.wholesaleTiers.length > 0 && (
-                                                    <p className="mt-1 text-xs text-muted-foreground">
+                                                    <p className="mt-1 line-clamp-2 break-words text-xs text-muted-foreground">
                                                         Grosir {unit.wholesaleTiers.map(t => `≥${t.minQty}: Rp ${t.price.toLocaleString('id-ID')}`).join(', ')}
                                                     </p>
                                                 )}
@@ -1032,38 +1082,45 @@ export default function CatalogPage() {
                                                                 type="button"
                                                                 size="sm"
                                                                 variant={variant?.id === v.id ? 'default' : 'outline'}
-                                                                className="h-7 px-2 text-xs"
+                                                                className="h-7 max-w-full px-2 text-xs"
                                                                 disabled={v.stock === 0}
                                                                 onClick={() => setSelectedVariantByProduct(prev => ({ ...prev, [product.id]: v.id }))}
                                                             >
-                                                                {v.name}{v.stock === 0 ? ' (habis)' : ''}
+                                                                <span className="truncate">{v.name}{v.stock === 0 ? ' (habis)' : ''}</span>
                                                             </Button>
                                                         ))}
                                                     </div>
                                                 )}
                                             </CardHeader>
-                                             <CardFooter className="flex-col items-stretch gap-2 p-4 pt-0">
+                                            {product.description && (
+                                                <CardContent className="flex-grow p-3 pb-0 sm:p-6 sm:pb-0">
+                                                    <p className="line-clamp-2 text-xs text-muted-foreground sm:text-sm">{product.description}</p>
+                                                </CardContent>
+                                            )}
+                                             <CardFooter className="mt-auto flex-col items-stretch gap-2 p-3 pt-3 sm:p-6 sm:pt-4">
                                                 {itemInCart?.notes && (
                                                     <Button variant="outline" size="sm" className="w-full text-xs text-muted-foreground truncate" onClick={() => setNoteProduct(itemInCart)}>
                                                         Catatan: {itemInCart.notes}
                                                     </Button>
                                                 )}
-                                                <Button variant="secondary" size="sm" className="w-full" onClick={() => handleAskAI(product)}>
-                                                    <Sparkles className="mr-2 h-4 w-4" /> Tanya Chika AI
-                                                </Button>
+                                                <div className={gridCols === '2' ? 'grid grid-cols-1 gap-2 sm:grid-cols-2' : 'grid grid-cols-2 gap-2'}>
+                                                    <Button variant="secondary" size="sm" className="h-8 w-full px-2 text-xs col-span-2" onClick={() => handleAskAI(product)}>
+                                                        <Sparkles className="mr-1 h-3.5 w-3.5 shrink-0" /> Tanya Chika AI
+                                                    </Button>
+                                                </div>
                                                 {(unit?.stock ?? 0) > 0 ? (
                                                     itemInCart ? (
-                                                        <div className="flex items-center gap-2 w-full">
-                                                            <Button variant="outline" size="icon" className="h-8 w-8" onClick={() => updateQuantity(lineKey, itemInCart.quantity - 1)}><MinusCircle className="h-4 w-4" /></Button>
-                                                            <span className="font-bold text-center flex-grow">{itemInCart.quantity}</span>
-                                                            <Button variant="outline" size="icon" className="h-8 w-8" onClick={() => updateQuantity(lineKey, itemInCart.quantity + 1)}><PlusCircle className="h-4 w-4" /></Button>
-                                                            <Button variant="outline" size="icon" className="h-8 w-8" onClick={() => setNoteProduct(itemInCart)}><MessageSquare className="h-4 w-4" /></Button>
+                                                        <div className="flex w-full min-w-0 items-center gap-2">
+                                                            <Button variant="outline" size="icon" className="h-8 w-8 shrink-0" onClick={() => updateQuantity(lineKey, itemInCart.quantity - 1)}><MinusCircle className="h-4 w-4" /></Button>
+                                                            <span className="min-w-0 flex-grow text-center font-bold">{itemInCart.quantity}</span>
+                                                            <Button variant="outline" size="icon" className="h-8 w-8 shrink-0" onClick={() => updateQuantity(lineKey, itemInCart.quantity + 1)}><PlusCircle className="h-4 w-4" /></Button>
+                                                            <Button variant="outline" size="icon" className="h-8 w-8 shrink-0" onClick={() => setNoteProduct(itemInCart)}><MessageSquare className="h-4 w-4" /></Button>
                                                         </div>
                                                     ) : (
-                                                        <Button variant="outline" className="w-full" onClick={() => addToCart(product)} disabled={!!activeOrder}>Tambah</Button>
+                                                        <Button variant="outline" size="sm" className="h-9 w-full" onClick={() => addToCart(product)} disabled={!!activeOrder}>Tambah</Button>
                                                     )
                                                 ) : (
-                                                    <Button variant="outline" className="w-full" disabled>Stok Habis</Button>
+                                                    <Button variant="outline" size="sm" className="h-9 w-full" disabled>Stok Habis</Button>
                                                 )}
                                             </CardFooter>
                                         </Card>
@@ -1071,6 +1128,12 @@ export default function CatalogPage() {
                                 </div>
                             </section>
                         ))}
+                    </div>
+                 ) : products.length > 0 ? (
+                    <div className="py-10 text-center text-muted-foreground">
+                        <p className="font-semibold">Produk tidak ditemukan</p>
+                        <p className="text-sm">Coba kata kunci lain, atau tampilkan semua produk.</p>
+                        <Button variant="outline" className="mt-4" onClick={() => { setSearchQuery(''); setSelectedCategory(null); }}>Tampilkan Semua Produk</Button>
                     </div>
                  ) : (
                     <p className="text-center text-muted-foreground py-10">Belum ada produk untuk ditampilkan di katalog ini.</p>
@@ -1092,17 +1155,17 @@ export default function CatalogPage() {
           </div>
         )}
 
-        <SheetContent className="flex flex-col">
+        <SheetContent className="flex h-dvh w-full max-w-full flex-col overflow-y-auto sm:max-w-md">
           <SheetHeader>
             <SheetTitle className="font-headline tracking-wider text-2xl">Pesanan Anda</SheetTitle>
           </SheetHeader>
             {cart.length > 0 ? (
                 <>
-                <ScrollArea className="flex-grow my-4 pr-4 -mr-6">
+                <ScrollArea className="my-4 max-h-[40dvh] shrink-0 pr-4 -mr-6">
                     <div className="space-y-4">
                         {pricedCart.map(item => (
-                            <div key={cartLineKey(item.productId, item.variantId ?? null)} className="flex items-start gap-4">
-                                <div className="flex-1">
+                            <div key={cartLineKey(item.productId, item.variantId ?? null)} className="flex items-start gap-3 sm:gap-4">
+                                <div className="min-w-0 flex-1">
                                     <p className="font-semibold">{item.productName}</p>
                                     {item.notes && (
                                         <p className="text-xs text-muted-foreground italic pl-2 border-l-2 ml-2 my-1">
