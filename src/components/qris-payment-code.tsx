@@ -15,6 +15,7 @@ export function QrisPaymentCode({
   storeName,
   reference,
   size = 256,
+  displayMerchantName,
 }: {
   qrisPayload?: string | null;
   qrisImageUrl?: string | null;
@@ -22,6 +23,8 @@ export function QrisPaymentCode({
   storeName: string;
   reference?: string;
   size?: number;
+  /** Nama tampil pengganti merchant payload (QRIS platform: nama produk). */
+  displayMerchantName?: string;
 }) {
   const roundedAmount = Math.round(amount);
   const dynamicPayload = React.useMemo(
@@ -29,8 +32,8 @@ export function QrisPaymentCode({
     [qrisPayload, roundedAmount, reference],
   );
   const merchantName = React.useMemo(
-    () => (qrisPayload ? parseQrisInfo(qrisPayload)?.merchantName : null),
-    [qrisPayload],
+    () => displayMerchantName || (qrisPayload ? parseQrisInfo(qrisPayload)?.merchantName : null),
+    [qrisPayload, displayMerchantName],
   );
 
   if (dynamicPayload) {

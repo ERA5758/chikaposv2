@@ -1,8 +1,8 @@
 // Pemilihan base URL gateway WhatsApp (server saja).
 //
-// Gateway-nya MiraWA internal: default https://mirawa.up.railway.app.
+// Gateway WhatsApp internal: default https://mirawa.up.railway.app.
 // WHATSAPP_GATEWAY_URL boleh diisi untuk override (mis. domain
-// berubah); bila kosong, default MiraWA yang dipakai.
+// berubah); bila kosong, default gateway internal yang dipakai.
 //
 // Hanya https yang diterima supaya device_id (rahasia) tidak pernah
 // terkirim ke alamat sembarangan / teks polos. Env tidak valid =

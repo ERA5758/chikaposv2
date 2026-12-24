@@ -114,7 +114,6 @@ export async function POST(req: NextRequest) {
         status: 'pending' as const,
         requestedAt,
         hubInvoiceId: hubInvoice.invoice_id,
-        hubMerchantName: hubInvoice.merchant_name,
       };
       await db.runTransaction(async (tx) => {
         tx.set(requestRef, hubRequestData);
@@ -142,7 +141,8 @@ export async function POST(req: NextRequest) {
         tokensToAdd,
         hubInvoiceId: hubInvoice.invoice_id,
         qrisPayload: hubInvoice.qris_payload,
-        merchantName: hubInvoice.merchant_name,
+        // Kop platform selalu nama produk, bukan merchant hub.
+        merchantName: 'Chika POS',
       });
     }
 

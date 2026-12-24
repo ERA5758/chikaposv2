@@ -2,7 +2,7 @@ import type { Firestore } from 'firebase-admin/firestore';
 import { getHubInvoice, paymentHubConfig, type HubInvoice } from '@/lib/server/payment-hub';
 import { decideTopUp } from '@/lib/server/topup-approval';
 
-// Verifikasi top-up QRIS retail yang invoicenya dibuat MiraPay.
+// Verifikasi top-up QRIS retail yang invoicenya dibuat payment hub platform.
 // Pelunasan dikreditkan lewat decideTopUp yang sama dengan jalur
 // legacy/manual, dengan klaim mutasi `hub:<invoice_id>` sehingga
 // webhook hub dan polling dialog/cron tidak bisa mengkredit dua
@@ -24,7 +24,7 @@ export async function approveHubPaidTopUp(
       error: 'Nominal invoice payment hub tidak cocok dengan pengajuan; tidak dikreditkan.',
     };
   }
-  const result = await decideTopUp(db, requestId, 'approve', 'mirapay-hub', {
+  const result = await decideTopUp(db, requestId, 'approve', 'payment-hub', {
     mutationId: `hub:${hubInvoice.invoice_id}`,
   });
   if (result.status === 200) return { status: result.newStatus || 'disetujui' };

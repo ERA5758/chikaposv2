@@ -3,7 +3,7 @@
 import { resolveWhatsappGatewayBaseUrl } from './whatsapp-gateway';
 
 /**
- * Sends a WhatsApp message via MiraWA, the internal gateway
+ * Sends a WhatsApp message via the internal WhatsApp gateway
  * (default https://mirawa.up.railway.app; WHATSAPP_GATEWAY_URL
  * may override). Format: device_id + number/group + message.
  * It reads the device ID from environment variables.

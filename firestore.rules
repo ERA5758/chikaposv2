@@ -404,6 +404,12 @@ service cloud.firestore {
       allow read, write: if isSuperAdmin();
     }
 
+    // Order checkout QRIS langganan: server-only (Admin SDK).
+    // Tenant membaca riwayat + kuitansi lewat API terautentikasi.
+    match /subscriptionOrders/{orderId} {
+      allow read, write: if false;
+    }
+
     // Antrean order lama Paguyuban: server-only. Checkout kasir
     // per UMKM dan order katalog sekarang diproses API Next.js
     // (Admin SDK); klien tidak lagi menulis antrean ini.

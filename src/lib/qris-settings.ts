@@ -10,7 +10,7 @@ import { auth } from './firebase';
 export type PlatformQrisSettings = {
   payload: string;
   merchantName: string;
-  /** True bila invoice QRIS top-up dibuat payment hub MiraPay. */
+  /** True bila invoice QRIS top-up dibuat payment hub platform. */
   paymentHub: boolean;
 };
 

@@ -1,16 +1,13 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
-// Klien MiraPay (payment hub pusat GoPay Merchant) untuk top-up
-// token retail. Aktif hanya bila PAYMENT_HUB_URL +
+// Klien payment hub pusat platform untuk top-up token + checkout
+// langganan retail. Aktif hanya bila PAYMENT_HUB_URL +
 // PAYMENT_HUB_API_KEY terisi; bila kosong, top-up QRIS memakai
 // jalur lama persis (kode unik retail 7000..7999 + deteksi mutasi
-// lokal). QRIS kasir/katalog tenant TIDAK lewat hub — tetap merchant
-// toko masing-masing.
-//
-// Migrasi bertahap: retail terhubung pertama, lalu F&B, MiraTrade
-// terakhir. Selama hub aktif untuk retail, pengajuan top-up hub
-// dikecualikan dari poller legacy (topup-auto-verify) supaya satu
-// pembayaran tidak diproses dua poller.
+// lokal) dan checkout langganan QRIS nonaktif dengan pesan jelas.
+// QRIS kasir/katalog tenant TIDAK lewat hub — tetap merchant toko
+// masing-masing. Nama merchant hub tidak pernah ditampilkan ke
+// tenant/publik; kop QRIS platform selalu nama produk.
 
 export interface PaymentHubConfig {
   url: string;
@@ -70,7 +67,15 @@ async function hubFetch(
 
 export async function createHubInvoice(
   config: PaymentHubConfig,
-  input: { externalId: string; amount: number; description: string },
+  input: {
+    externalId: string;
+    amount: number;
+    description: string;
+    /** Default 7 hari (top-up); checkout langganan memakai 1x24 jam. */
+    expiresInMinutes?: number;
+    /** Default dari NEXT_PUBLIC_BASE_URL; checkout meneruskan origin request. */
+    callbackUrl?: string;
+  },
 ): Promise<HubInvoice> {
   return hubFetch(config, '/v1/invoices', {
     method: 'POST',
@@ -78,11 +83,19 @@ export async function createHubInvoice(
       external_id: input.externalId,
       amount: input.amount,
       description: input.description,
-      callback_url: hubCallbackUrl(),
-      // Jendela 7 hari sama seperti jalur legacy retail.
-      expires_in_minutes: 7 * 24 * 60,
+      callback_url: input.callbackUrl || hubCallbackUrl(),
+      expires_in_minutes: input.expiresInMinutes ?? 7 * 24 * 60,
     },
   });
+}
+
+/** Env checkout yang belum terisi (nama saja, tidak pernah nilainya). */
+export function missingPaymentHubEnv(
+  env: Record<string, string | undefined> = process.env,
+): string[] {
+  return ['PAYMENT_HUB_URL', 'PAYMENT_HUB_API_KEY', 'PAYMENT_HUB_WEBHOOK_SECRET'].filter(
+    (name) => !String(env[name] || '').trim(),
+  );
 }
 
 export async function getHubInvoice(

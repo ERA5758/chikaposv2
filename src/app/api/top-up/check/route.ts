@@ -6,7 +6,7 @@ import { checkHubTopUp } from '@/lib/server/topup-hub-verify';
 // Dipanggil dialog top-up toko setelah membayar QRIS: memicu cek
 // mutasi GoPay (ter-throttle global 15 detik) untuk pengajuan pending
 // toko sendiri, lalu mengembalikan status pengajuan terbaru.
-// Pengajuan payment hub MiraPay dicek status invoicenya ke hub
+// Pengajuan payment hub platform dicek status invoicenya ke hub
 // (yang ikut memicu poller hub); sisanya jalur legacy.
 export async function POST(req: NextRequest) {
   const authorization = req.headers.get('Authorization');

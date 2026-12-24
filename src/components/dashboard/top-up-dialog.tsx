@@ -47,8 +47,8 @@ export function TopUpDialog({ setDialogOpen }: TopUpDialogProps) {
   const [bankSettings, setBankSettings] = React.useState<BankAccountSettings | null>(null);
   const [qrisSettings, setQrisSettings] = React.useState<PlatformQrisSettings | null>(null);
   const [paymentMethod, setPaymentMethod] = React.useState<'bank-transfer' | 'qris'>('bank-transfer');
-  // qrisPayload/merchantName terisi bila invoice dibuat payment hub
-  // MiraPay; kosong berarti jalur legacy (payload platform lokal).
+  // qrisPayload terisi bila invoice dibuat payment hub platform;
+  // kosong berarti jalur legacy (payload platform lokal).
   const [qrisRequest, setQrisRequest] = React.useState<{ id: string; totalAmount: number; uniqueCode: number; qrisPayload?: string | null; merchantName?: string } | null>(null);
   const [qrisStatus, setQrisStatus] = React.useState<'waiting' | 'completed' | 'rejected'>('waiting');
   const [isCreatingQris, setIsCreatingQris] = React.useState(false);
@@ -174,7 +174,7 @@ export function TopUpDialog({ setDialogOpen }: TopUpDialogProps) {
       const idToken = await auth.currentUser?.getIdToken();
       if (!idToken) throw new Error('Sesi berakhir, silakan login lagi.');
       // Server memilih kode unik dan mengunci nominalnya: jalur hub
-      // MiraPay menambahkan kode 1..999, jalur legacy 7000..7999.
+      // platform menambahkan kode 1..999, jalur legacy 7000..7999.
       // Bentrok nominal dijawab 409 untuk dicoba lagi.
       for (let attempt = 0; attempt < 5; attempt++) {
         const response = await fetch('/api/top-up', {
@@ -310,6 +310,7 @@ export function TopUpDialog({ setDialogOpen }: TopUpDialogProps) {
                          qrisPayload={qrisRequest.qrisPayload || qrisSettings?.payload}
                          amount={qrisRequest.totalAmount}
                          storeName={'Chika POS'}
+                         displayMerchantName={'Chika POS'}
                          reference={`TOPUP-${qrisRequest.uniqueCode}`}
                          size={220}
                        />

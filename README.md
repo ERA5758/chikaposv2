@@ -78,11 +78,11 @@ bayar kecil sungguhan terdeteksi. Cron verifikasi:
 `GET /api/cron/verify-topups` dengan header
 `Authorization: Bearer <CRON_SECRET>`.
 
-### Payment hub pusat MiraPay (opsional, di belakang env flag)
+### Payment hub pusat platform (di belakang env flag)
 
-Keputusan 22 Des 2026: pembayaran semua aplikasi dipusatkan ke
-MiraPay (satu sesi GoPay, satu poller, nominal unik global, webhook
-`payment.paid`). Retail terhubung pertama. Bila env
+Keputusan 22 Des 2026: pembayaran platform semua aplikasi dipusatkan
+ke satu payment hub (satu sesi GoPay, satu poller, nominal unik
+global, webhook `payment.paid`). Retail terhubung pertama. Bila env
 `PAYMENT_HUB_URL` + `PAYMENT_HUB_API_KEY` +
 `PAYMENT_HUB_WEBHOOK_SECRET` terisi, invoice top-up QRIS dibuat hub
 (kode unik hub 1–999 **ditambahkan** ke nominal top-up, maksimal
@@ -91,10 +91,25 @@ MiraTrade 1–999 / F&B 100–999 selama migrasi, jadi migrasi
 keduanya ke hub perlu dipercepat), pelunasan datang lewat
 webhook `POST /api/payment-hub/webhook` (HMAC, idempotent) +
 polling status hub dari dialog/cron, dan pengajuan hub dikecualikan
-dari poller legacy di atas. Bila env kosong, jalur legacy berjalan
-persis seperti sebelumnya. QRIS kasir/katalog tenant tidak lewat
-hub. Aktivasi menunggu hub ter-deploy + login OTP SMS di panel hub
-+ uji bayar kecil sungguhan.
+dari poller legacy di atas. Bila env kosong, top-up memakai jalur
+legacy persis seperti sebelumnya. QRIS kasir/katalog tenant tidak
+lewat hub.
+
+### Checkout QRIS langganan sekali klik
+
+Kartu Paket Langganan: pilihan utama **Bayar QRIS** (Starter
+Rp49.000/Growth Rp129.000/Bisnis Rp299.000 per outlet/bulan, tahunan
+bayar 10 bulan) membuat order `subscriptionOrders` + invoice hub
+total persis termasuk kode unik, QRIS berbingkai kop **Chika POS**
+(footer `System SaaS by MiraHub`), halaman bayar publik bertanda
+tangan `/bayar-langganan/[token]`, berlaku **1x24 jam**. Webhook
+`payment.paid` HMAC (atau polling status dialog/halaman bayar/cron)
+mengaktifkan paket secara idempotent; kode unik bukan
+pendapatan/saldo. Riwayat order + kuitansi PDF ada di kartu paket.
+Pilihan kedua tetap bayar memakai saldo token lama. Tanpa env
+`PAYMENT_HUB_URL` + `PAYMENT_HUB_API_KEY` +
+`PAYMENT_HUB_WEBHOOK_SECRET` checkout jujur nonaktif dengan daftar
+env yang kurang; isi nilainya langsung di Vercel lalu redeploy.
 
 ## Pengembangan
 
@@ -105,6 +120,7 @@ npm run test:qris
 npm run test:topup-qris
 npm run test:catalog-order
 npm run test:pending-order
+npm run test:subscription-checkout
 npm run build
 ```
 

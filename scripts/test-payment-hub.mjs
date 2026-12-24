@@ -1,4 +1,4 @@
-// Uji klien payment hub MiraPay: env flag, callback URL, dan
+// Uji klien payment hub platform: env flag, callback URL, dan
 // verifikasi tanda tangan webhook. Jalankan: npm run test:payment-hub
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
@@ -38,4 +38,4 @@ assert.equal(verifyPaymentHubWebhook(body, signature, 'secret-lain'), false);
 assert.equal(verifyPaymentHubWebhook(body, '', 'secret-webhook'), false);
 assert.equal(verifyPaymentHubWebhook(body, signature, ''), false);
 
-console.log('Semua uji klien payment hub MiraPay lolos.');
+console.log('Semua uji klien payment hub platform lolos.');
