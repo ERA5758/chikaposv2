@@ -76,13 +76,13 @@ export async function generateMetadata(
           name: product.name,
           description: product.description || product.name,
           image: product.imageUrl,
-          sku: product.attributes.barcode,
+          sku: product.attributes?.barcode || '',
           brand: {
             '@type': 'Brand',
-            name: product.attributes.brand
+            name: product.attributes?.brand || ''
           }
         },
-        price: product.price.toString(),
+        price: String(product.price ?? ''),
         priceCurrency: 'IDR'
       }))
     }
