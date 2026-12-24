@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { DEFAULT_SITE_URL, normalizeSiteUrl } from '../site-url.ts';
 
 // Klien payment hub pusat platform untuk top-up token + checkout
 // langganan retail. Aktif hanya bila PAYMENT_HUB_URL +
@@ -40,7 +41,12 @@ export interface HubInvoice {
 export function hubCallbackUrl(
   env: Record<string, string | undefined> = process.env,
 ): string | undefined {
-  const base = String(env.NEXT_PUBLIC_BASE_URL || '').trim().replace(/\/+$/, '');
+  // Env lama (vercel.app/web.app) dipetakan ke subdomain resmi;
+  // produksi tanpa env tetap callback ke subdomain resmi. Dev/test
+  // tanpa env: undefined (hub memakai callback bawaan konfigurasinya).
+  const base =
+    normalizeSiteUrl(env.NEXT_PUBLIC_BASE_URL) ||
+    (env.NODE_ENV === 'production' ? DEFAULT_SITE_URL : '');
   return base ? `${base}/api/payment-hub/webhook` : undefined;
 }
 
@@ -73,7 +79,7 @@ export async function createHubInvoice(
     description: string;
     /** Default 7 hari (top-up); checkout langganan memakai 1x24 jam. */
     expiresInMinutes?: number;
-    /** Default dari NEXT_PUBLIC_BASE_URL; checkout meneruskan origin request. */
+    /** Default subdomain resmi via hubCallbackUrl(); checkout meneruskan base publik terkanonik. */
     callbackUrl?: string;
   },
 ): Promise<HubInvoice> {

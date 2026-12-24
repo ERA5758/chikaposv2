@@ -3,6 +3,7 @@ import { getFirebaseAdmin } from '@/lib/server/firebase-admin';
 import { getTransactionFeeSettings } from '@/lib/server/app-settings';
 import { internalSendWhatsapp } from '@/lib/server/whatsapp';
 import { formatWhatsappNumber } from '@/lib/utils';
+import { siteUrl } from '@/lib/site-url';
 
 
 export async function POST(req: NextRequest) {
@@ -69,7 +70,7 @@ export async function POST(req: NextRequest) {
     (async () => {
         try {
             // Notify User
-            const welcomeMessage = `🎉 *Selamat Datang di Chika POS, ${adminName}!* 🎉\n\nToko Anda *"${storeName}"* telah berhasil dibuat dengan bonus *${bonusTokens} Pradana Token*.\n\nSilakan login untuk mulai mengelola bisnis Anda.`;
+            const welcomeMessage = `🎉 *Selamat Datang di Chika POS, ${adminName}!* 🎉\n\nToko Anda *"${storeName}"* telah berhasil dibuat dengan bonus *${bonusTokens} Pradana Token*.\n\nSilakan login untuk mulai mengelola bisnis Anda: ${siteUrl()}/login`;
             const formattedPhone = formatWhatsappNumber(whatsapp);
             if (formattedPhone) {
                 await internalSendWhatsapp(welcomeMessage, formattedPhone);

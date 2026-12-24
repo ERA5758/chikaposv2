@@ -2,6 +2,7 @@ import * as React from 'react';
 import type { Metadata, ResolvingMetadata } from 'next';
 import { getFirebaseAdmin } from '@/lib/server/firebase-admin';
 import type { Product } from '@/lib/types';
+import { siteUrl } from '@/lib/site-url';
 
 type Props = {
   params: { slug: string };
@@ -50,8 +51,7 @@ export async function generateMetadata(
 
   const title = `${storeData.name} - Lihat Katalog Produk Kami`;
   const description = storeData.description || `Jelajahi katalog lengkap dari ${storeData.name}. Pesan sekarang melalui katalog digital kami.`;
-  const siteUrl = process.env.NEXT_PUBLIC_BASE_URL || 'https://kasir-pos-chika.web.app';
-  const catalogUrl = `${siteUrl}/katalog/${slug}`;
+  const catalogUrl = `${siteUrl()}/katalog/${slug}`;
 
   // --- JSON-LD Structured Data for a generic Retail Store ---
   const jsonLd = {
@@ -92,6 +92,7 @@ export async function generateMetadata(
   return {
     title: title,
     description: description,
+    alternates: { canonical: catalogUrl },
     openGraph: {
       title: title,
       description: description,

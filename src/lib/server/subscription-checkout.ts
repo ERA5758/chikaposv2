@@ -11,6 +11,7 @@ import {
   verifySubscriptionPayToken,
 } from '@/lib/subscription-checkout';
 import { planById, type BillingCycle, type SubscriptionPlanId } from '@/lib/subscription-plans';
+import { publicBaseUrl } from '@/lib/site-url';
 import {
   createHubInvoice,
   getHubInvoice,
@@ -90,7 +91,9 @@ export function orderDetailLabel(order: Pick<SubscriptionOrder, 'planId' | 'bill
 
 /** Bentuk order yang aman keluar ke tenant/publik (tanpa merchant hub). */
 export function publicSubscriptionOrder(order: SubscriptionOrder, origin = '') {
-  const base = (origin || process.env.NEXT_PUBLIC_BASE_URL || '').replace(/\/+$/, '');
+  // Tautan bayar selalu subdomain resmi walau request masuk lewat
+  // domain lama; origin localhost (dev) dipertahankan.
+  const base = publicBaseUrl(origin);
   const material = payTokenMaterial();
   const token =
     order.status === 'pending' && material
@@ -219,7 +222,9 @@ export async function createSubscriptionCheckout(
       amount: validated.amount,
       description: `${orderDetailLabel(order)} — ${input.storeName}`.slice(0, 200),
       expiresInMinutes: CHECKOUT_TTL_MINUTES,
-      callbackUrl: `${input.origin.replace(/\/+$/, '')}/api/payment-hub/webhook`,
+      // Callback webhook ke subdomain resmi; penerima webhook tetap
+      // menerima domain lama+baru (verifikasi HMAC, bukan host).
+      callbackUrl: `${publicBaseUrl(input.origin)}/api/payment-hub/webhook`,
     });
   } catch (e) {
     await ref.update({ status: 'failed', updatedAtMs: Date.now() }).catch(() => {});

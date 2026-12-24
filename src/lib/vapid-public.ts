@@ -3,7 +3,9 @@
 // PUSH_APP_ID membedakan subscription antar aplikasi karena Firebase
 // project dipakai bersama: subscription retail tidak boleh dikirimi
 // server F&B (kunci VAPID berbeda) dan sebaliknya.
+import { DEFAULT_SITE_URL } from '@/lib/site-url';
 export const VAPID_PUBLIC_KEY =
   'BLbkVlimMoxdTCFm6xoKksiRneZFK60Ep-n4BSKYu-Svk1VZeJfo4KCwzsg8sblmjzqCZF-3GEMydPP_SwrGe-8';
 export const PUSH_APP_ID = 'retail';
-export const VAPID_SUBJECT = 'https://chikapos.vercel.app';
+// Subject VAPID = subdomain resmi (bukan domain vercel.app cadangan).
+export const VAPID_SUBJECT = DEFAULT_SITE_URL;

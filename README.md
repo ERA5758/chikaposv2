@@ -28,6 +28,16 @@ retail; repo `chikafnbv2` harus menyalin union yang sama sebelum
 deploy rules dari sana, agar perlindungan kedua produk tidak
 saling menghapus.
 
+URL publik resmi: **https://retail.era5758.biz.id** (sumber tunggal
+`src/lib/site-url.ts`; sitemap/robots/canonical/OG, katalog, tautan
+bayar langganan, callback webhook, dan pesan WA memakai subdomain
+ini). Domain lama `chikapos.vercel.app` tetap aktif sebagai cadangan
+tanpa redirect paksa; webhook masuk diterima di kedua domain
+(verifikasi HMAC, bukan host). Env `NEXT_PUBLIC_BASE_URL` lama
+bernilai domain vercel.app/web.app otomatis dipetakan ke subdomain
+baru. CORS bucket R2 di panel Cloudflare wajib memuat origin
+`https://retail.era5758.biz.id` dan `https://chikapos.vercel.app`.
+
 Gambar diunggah ke Cloudflare R2 lewat `/api/upload` (kompres WebP
 maks 1200px, kunci berprefix `retail/`, bukti top-up privat
 `r2://retail/topups/...`). Env yang dibutuhkan: `R2_ACCOUNT_ID`,

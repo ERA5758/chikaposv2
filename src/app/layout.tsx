@@ -6,8 +6,19 @@ import { AuthProvider } from '@/contexts/auth-context';
 import { ThemeProvider } from '@/components/theme-provider';
 import { SpeedInsights } from "@vercel/speed-insights/next"
 import PwaInstaller from '@/components/Pwa-installer';
+import { siteUrl } from '@/lib/site-url';
 
 export const metadata: Metadata = {
+  metadataBase: new URL(siteUrl()),
+  alternates: { canonical: '/' },
+  openGraph: {
+    title: 'Chika POS Retail — Kasir Toko',
+    description: 'Aplikasi kasir toko retail Chika POS: penjualan, stok, katalog produk, dan pesanan tertunda (pending order).',
+    url: '/',
+    siteName: 'Chika POS Retail',
+    locale: 'id_ID',
+    type: 'website',
+  },
   title: 'Chika POS Retail — Kasir Toko',
   description: 'Aplikasi kasir toko retail Chika POS: penjualan, stok, katalog produk, dan pesanan tertunda (pending order).',
   applicationName: 'Chika POS Retail',

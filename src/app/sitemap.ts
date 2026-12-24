@@ -1,10 +1,12 @@
 import { MetadataRoute } from 'next';
 import { getFirebaseAdmin } from '@/lib/server/firebase-admin';
 import type { Store } from '@/lib/types';
+import { siteUrl } from '@/lib/site-url';
 
 // This function is called at build time to generate the sitemap.
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'https://kasir-pos-chika.web.app';
+  // Subdomain resmi; env lama vercel.app/web.app dipetakan ke subdomain baru.
+  const baseUrl = siteUrl();
 
   // 1. Get all store slugs for catalog pages. Bila Firebase Admin
   // belum terkonfigurasi (mis. build tanpa env), sitemap tetap

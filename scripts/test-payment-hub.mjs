@@ -28,6 +28,20 @@ assert.equal(
   'https://retail.example/api/payment-hub/webhook',
 );
 assert.equal(hubCallbackUrl({}), undefined);
+// Env lama vercel.app/web.app dipetakan ke subdomain resmi;
+// produksi tanpa env callback ke subdomain resmi.
+assert.equal(
+  hubCallbackUrl({ NEXT_PUBLIC_BASE_URL: 'https://chikapos.vercel.app' }),
+  'https://retail.era5758.biz.id/api/payment-hub/webhook',
+);
+assert.equal(
+  hubCallbackUrl({ NEXT_PUBLIC_BASE_URL: 'https://kasir-pos-chika.web.app/' }),
+  'https://retail.era5758.biz.id/api/payment-hub/webhook',
+);
+assert.equal(
+  hubCallbackUrl({ NODE_ENV: 'production' }),
+  'https://retail.era5758.biz.id/api/payment-hub/webhook',
+);
 
 // Tanda tangan webhook HMAC atas body mentah.
 const body = JSON.stringify({ event: 'payment.paid', invoice_id: 'inv_1', amount_payable: 53123 });
