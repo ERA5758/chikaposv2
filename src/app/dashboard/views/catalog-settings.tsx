@@ -20,7 +20,7 @@ import { QrCodeDialog } from '@/components/dashboard/QrCodeDialog';
 import { Input } from '@/components/ui/input';
 import Image from 'next/image';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
-import { uploadImageToR2, isR2NotConfigured } from '@/lib/upload-image';
+import { uploadImageToR2, isR2NotConfigured, prepareImageForUpload } from '@/lib/upload-image';
 import { Textarea } from '@/components/ui/textarea';
 import { isValidQrisPayload, parseQrisInfo } from '@/lib/qris';
 import { decodeQrisImage } from '@/lib/qris-image';
@@ -187,9 +187,11 @@ export default function CatalogSettings() {
             downloadURL = await uploadImageToR2(qrisImageFile, 'qris-images', activeStore.id);
         } catch (e) {
             if (!isR2NotConfigured(e)) throw e;
-            const safeName = qrisImageFile.name.replace(/[^A-Za-z0-9._-]/g, '_');
-            const imageRef = ref(storage, `qris_images/${activeStore.id}/${Date.now()}-${safeName}`);
-            await uploadBytes(imageRef, qrisImageFile);
+            // Jalur cadangan tetap memakai hasil kompres yang sama
+            // (maks 800px WebP kualitas 0,95), bukan file asli.
+            const prepared = await prepareImageForUpload(qrisImageFile, 'qris-images');
+            const imageRef = ref(storage, `qris_images/${activeStore.id}/${Date.now()}-qris.${prepared.extension}`);
+            await uploadBytes(imageRef, prepared.blob, { contentType: prepared.contentType });
             downloadURL = await getDownloadURL(imageRef);
         }
 
@@ -303,7 +305,7 @@ export default function CatalogSettings() {
                         </CardHeader>
                         <CardContent className="flex items-center justify-center">
                             {qrisImagePreview ? (
-                                <Image src={qrisImagePreview} alt="Pratinjau QRIS" width={200} height={200} className="rounded-md" />
+                                <Image src={qrisImagePreview} alt="Pratinjau QRIS" width={200} height={200} className="rounded-md" unoptimized />
                             ) : (
                                 <div className="h-48 w-48 bg-muted rounded-md flex items-center justify-center text-muted-foreground text-sm text-center p-4">
                                     <QrCode className="h-8 w-8 mb-2" />

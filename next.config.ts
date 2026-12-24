@@ -18,6 +18,12 @@ const r2PublicHost = (() => {
 const nextConfig: NextConfig = {
   /* config options here */
   images: {
+    // Tanpa Vercel Image Optimization: kuota transformasi tim terbatas
+    // dan foto produk/QRIS di R2 menghasilkan banyak varian lebar.
+    // Gambar disajikan langsung dari R2; ukurannya dibatasi saat
+    // unggah (maks 800px, lihat src/lib/image-upload-spec.ts).
+    // remotePatterns dipertahankan untuk validasi host next/image.
+    unoptimized: true,
     remotePatterns: [
       {
         protocol: 'https',

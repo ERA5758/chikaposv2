@@ -30,7 +30,7 @@ import { BarcodeScanner } from './barcode-scanner';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '../ui/dialog';
 import { storage, auth } from '@/lib/firebase';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
-import { uploadImageToR2, isR2NotConfigured } from '@/lib/upload-image';
+import { uploadImageToR2, isR2NotConfigured, prepareImageForUpload } from '@/lib/upload-image';
 import Image from 'next/image';
 import { Textarea } from '../ui/textarea';
 import { useDashboard } from '@/contexts/dashboard-context';
@@ -158,10 +158,12 @@ export function EditProductForm({ setDialogOpen, userRole, onProductUpdated, act
                 imageUrl = await uploadImageToR2(imageFile, 'products', activeStore.id);
             } catch (e) {
                 if (!isR2NotConfigured(e)) throw e;
-                const fileExtension = imageFile.name.split('.').pop();
-                const safeFileName = `${Date.now()}-${Math.random().toString(36).substring(2)}.${fileExtension}`;
+                // Jalur cadangan tetap memakai hasil kompres yang sama
+                // (maks 800px WebP), bukan file asli.
+                const prepared = await prepareImageForUpload(imageFile, 'products');
+                const safeFileName = `${Date.now()}-${Math.random().toString(36).substring(2)}.${prepared.extension}`;
                 const imageRef = ref(storage, `products/${activeStore.id}/${safeFileName}`);
-                await uploadBytes(imageRef, imageFile);
+                await uploadBytes(imageRef, prepared.blob, { contentType: prepared.contentType });
                 imageUrl = await getDownloadURL(imageRef);
             }
         }

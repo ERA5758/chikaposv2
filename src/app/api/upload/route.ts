@@ -12,7 +12,8 @@ import {
 
 // Upload gambar lewat server ke Cloudflare R2 (pola Chika POS F&B).
 // Melewati server supaya browser tidak perlu CORS ke bucket R2. Gambar
-// sudah dikompres di perangkat (WebP maks 1200px), jadi ukurannya kecil.
+// sudah dikompres di perangkat (produk/QRIS maks 800px WebP, bukti
+// top-up maks 1200px; lihat src/lib/image-upload-spec.ts).
 // Body: file mentah. Header: x-upload-kind, x-upload-store-id,
 // Content-Type gambar (PDF hanya untuk bukti top-up).
 //
