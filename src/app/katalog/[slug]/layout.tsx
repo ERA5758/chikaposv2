@@ -5,7 +5,7 @@ import type { Product } from '@/lib/types';
 import { siteUrl } from '@/lib/site-url';
 
 type Props = {
-  params: { slug: string };
+  params: Promise<{ slug: string }>;
 };
 
 async function getStoreAndProductsData(slug: string) {
@@ -37,7 +37,7 @@ export async function generateMetadata(
   { params }: Props,
   parent: ResolvingMetadata
 ): Promise<Metadata> {
-  const slug = params.slug;
+  const { slug } = await params;
   const data = await getStoreAndProductsData(slug);
 
   if (!data || !data.storeData) {
