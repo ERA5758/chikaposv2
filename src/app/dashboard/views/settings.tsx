@@ -44,6 +44,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Switch } from '@/components/ui/switch';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { AIConfirmationDialog } from '@/components/dashboard/ai-confirmation-dialog';
+import { HubConnectionCard } from '@/components/dashboard/hub-connection-card';
 
 interface TextToSpeechInput {
   text: string;
@@ -455,6 +456,7 @@ export default function Settings() {
                 </CardContent>
             </Card>
         )}
+        {currentUser?.role === 'admin' && <HubConnectionCard />}
         <Card>
           <CardHeader>
             <CardTitle className="font-headline tracking-wider">

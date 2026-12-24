@@ -11,6 +11,7 @@ import {
   TRIAL_PLAN_ID,
   type BillingCycle,
 } from '@/lib/subscription-plans';
+import { syncHubProvisioningForStore } from '@/lib/server/provisioning';
 
 /**
  * Langganan paket resmi (Starter/Growth/Bisnis + trial 14 hari),
@@ -118,6 +119,11 @@ export async function POST(req: NextRequest) {
       };
     });
 
+    // Paket berubah -> sinkron kuota MiraHub best-effort (koneksi
+    // manual tidak ditimpa; gagal sinkron tidak menggagalkan paket).
+    if (plan || isTrial14) {
+      await syncHubProvisioningForStore(db, storeId).catch(() => null);
+    }
     return NextResponse.json({ success: true, ...result });
   } catch (error) {
     console.error('Error processing subscription:', error);

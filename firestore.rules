@@ -404,6 +404,13 @@ service cloud.firestore {
       allow read, write: if isSuperAdmin();
     }
 
+    // Koneksi MiraHub toko (API key + webhook secret terenkripsi
+    // AES-256-GCM): hanya server (Admin SDK), tidak pernah dibaca
+    // klien; tenant melihat status lewat API terautentikasi.
+    match /hubConnections/{storeId} {
+      allow read, write: if false;
+    }
+
     // Order checkout QRIS langganan: server-only (Admin SDK).
     // Tenant membaca riwayat + kuitansi lewat API terautentikasi.
     match /subscriptionOrders/{orderId} {

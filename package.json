@@ -22,7 +22,8 @@
     "test:cashier": "node --experimental-strip-types scripts/test-cashier.mjs",
     "test:subscription-plans": "node --experimental-strip-types scripts/test-subscription-plans.mjs",
     "test:subscription-checkout": "node --experimental-strip-types scripts/test-subscription-checkout.mjs",
-    "test:site-url": "node --experimental-strip-types scripts/test-site-url.mjs"
+    "test:site-url": "node --experimental-strip-types scripts/test-site-url.mjs",
+    "test:provisioning": "node --experimental-strip-types scripts/test-provisioning.mjs"
   },
   "dependencies": {
     "@genkit-ai/core": "^1.21.0",

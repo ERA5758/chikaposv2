@@ -121,6 +121,25 @@ Pilihan kedua tetap bayar memakai saldo token lama. Tanpa env
 `PAYMENT_HUB_WEBHOOK_SECRET` checkout jujur nonaktif dengan daftar
 env yang kurang; isi nilainya langsung di Vercel lalu redeploy.
 
+### Provisioning MiraHub otomatis
+
+Toko retail ter-provisioning otomatis ke MiraHub (MiraQRIS +
+WhatsApp AI CS, tipe aplikasi `chika-retail`) saat toko dibuat dan
+saat admin pertama membuka Pengaturan → Koneksi MiraHub; kuota
+mengikuti paket Chika (Starter 300 WA tanpa AI, Growth
+1.500/1.000, Bisnis 4.500/3.000, trial 14 hari kuota Growth) dan
+disinkronkan saat paket berubah / trial habis (kuota 0/0).
+MiraHub sudah termasuk harga paket Chika — tenant tidak melihat
+harga paket MiraHub. Kredensial hasil provisioning disimpan
+terenkripsi AES-256-GCM server-side (`hubConnections`, server-only)
+dan tidak pernah dikembalikan ke klien. Koneksi manual existing
+tidak ditimpa diam-diam; pindah ke otomatis hanya tombol eksplisit
+berperingatan. Env server: `CHIKA_PROVISIONING_SECRET` (sama dengan
+`MIRAHUB_PROVISIONING_SECRET` di MiraHub) + `MIRAHUB_BASE_URL`
+opsional — kosong/gagal = pesan jujur + fallback manual, registrasi
+toko tidak gagal. Pairing WhatsApp/QRIS di dashboard MiraHub dengan
+email terverifikasi yang sama dengan email admin toko.
+
 ## Pengembangan
 
 ```bash
@@ -131,6 +150,7 @@ npm run test:topup-qris
 npm run test:catalog-order
 npm run test:pending-order
 npm run test:subscription-checkout
+npm run test:provisioning
 npm run build
 ```
 

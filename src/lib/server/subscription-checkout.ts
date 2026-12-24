@@ -19,6 +19,7 @@ import {
   paymentHubConfig,
   type HubInvoice,
 } from '@/lib/server/payment-hub';
+import { syncHubProvisioningForStore } from '@/lib/server/provisioning';
 
 // Checkout QRIS langganan Chika POS retail sekali klik: pilih paket ->
 // order + invoice QRIS payment hub platform (total persis + kode unik,
@@ -289,7 +290,7 @@ export async function applyPaidSubscriptionOrder(
   },
 ): Promise<{ applied: boolean; already: boolean; mismatch: boolean; order: SubscriptionOrder | null }> {
   const orderRef = db.collection(SUBSCRIPTION_ORDERS_COLLECTION).doc(args.externalId);
-  return db.runTransaction(async (tx) => {
+  const result = await db.runTransaction(async (tx) => {
     const snap = await tx.get(orderRef);
     if (!snap.exists) return { applied: false, already: false, mismatch: false, order: null };
     const order = { ...(snap.data() as SubscriptionOrder), id: snap.id };
@@ -344,6 +345,14 @@ export async function applyPaidSubscriptionOrder(
     });
     return { applied: true, already: false, mismatch: false, order: paid };
   });
+  // Paket baru aktif -> sinkron kuota MiraHub best-effort. Hanya saat
+  // benar-benar applied (webhook/polling dobel tidak merotasi
+  // kredensial); koneksi manual tidak ditimpa, gagal sinkron tidak
+  // menggagalkan pelunasan.
+  if (result.applied && result.order) {
+    await syncHubProvisioningForStore(db, result.order.storeId).catch(() => null);
+  }
+  return result;
 }
 
 /** Polling status satu order ke hub; menerapkan pelunasan bila lunas. */

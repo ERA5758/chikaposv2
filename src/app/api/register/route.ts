@@ -4,6 +4,7 @@ import { getTransactionFeeSettings } from '@/lib/server/app-settings';
 import { internalSendWhatsapp } from '@/lib/server/whatsapp';
 import { formatWhatsappNumber } from '@/lib/utils';
 import { siteUrl } from '@/lib/site-url';
+import { ensureHubProvisioning } from '@/lib/server/provisioning';
 
 
 export async function POST(req: NextRequest) {
@@ -66,6 +67,19 @@ export async function POST(req: NextRequest) {
     await batch.commit();
     console.info(`New store and admin created successfully for ${email}`);
 
+    // Provisioning MiraHub otomatis (tipe chika-retail, kuota trial
+    // Growth) — best-effort: env kosong/gagal TIDAK menggagalkan
+    // registrasi; admin toko bisa menghubungkan dari Pengaturan
+    // (otomatis dicoba lagi / cara manual) dengan pesan jujur.
+    const provisioning = await ensureHubProvisioning({
+      storeId,
+      storeName,
+      ownerEmail: email,
+      subscriptionPlan: 'growth',
+      subscriptionBilling: 'trial',
+      subscriptionExpiry: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString(),
+    }, { db }).catch(() => null);
+
     // --- Handle WhatsApp notifications directly ---
     (async () => {
         try {
@@ -84,7 +98,13 @@ export async function POST(req: NextRequest) {
         }
     })();
     
-    return NextResponse.json({ success: true, storeId });
+    return NextResponse.json({
+      success: true,
+      storeId,
+      provisioning: provisioning
+        ? { status: provisioning.status, message: provisioning.message }
+        : { status: 'failed', message: '' },
+    });
 
   } catch (error: any) {
     if (newUser) {
