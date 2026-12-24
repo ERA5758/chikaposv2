@@ -16,7 +16,7 @@ import { createHubInvoice, paymentHubConfig } from '@/lib/server/payment-hub';
 //
 // QRIS: pengajuan dibuat sebelum bayar, QR nominal unik ditampilkan
 // dialog, verifikasi otomatis dari mutasi GoPay (/api/top-up/check
-// + cron). Bila env payment hub MiraPay terisi
+// + cron). Bila env payment hub terisi
 // (PAYMENT_HUB_URL + PAYMENT_HUB_API_KEY), invoice QRIS top-up
 // dibuat hub dengan nominal unik global dan pelunasan datang lewat
 // webhook /api/payment-hub/webhook + polling status hub; bila env
@@ -37,6 +37,9 @@ export async function POST(req: NextRequest) {
     const amount = Math.round(Number(body.amount) || 0);
     const proofUrl = body.proofUrl ? String(body.proofUrl) : null;
     const method = body.paymentMethod === 'qris' ? 'qris' : 'bank-transfer';
+        if (!Number.isFinite(Number(amount)) || Number(amount) < 25000) {
+            return NextResponse.json({ error: 'Top up minimal Rp25.000.' }, { status: 400 });
+        }
 
     // Bukti privat R2 harus milik toko ini sendiri (r2://retail/topups/
     // {storeId}/...); URL Firebase lama tetap diterima apa adanya.
@@ -75,7 +78,7 @@ export async function POST(req: NextRequest) {
     const tokensToAdd = amount / feeSettings.tokenValueRp;
     const requestedAt = new Date().toISOString();
 
-    // Jalur payment hub MiraPay (bila env terisi). Invoice hub dibuat
+    // Jalur payment hub (bila env terisi). Invoice hub dibuat
     // lebih dulu dengan external_id = ID pengajuan, baru pengajuan
     // disimpan dengan nominal unik global dari hub — jadi tidak ada
     // pengajuan pending bernominal sementara yang bisa salah
@@ -121,7 +124,7 @@ export async function POST(req: NextRequest) {
       (async () => {
         try {
           await internalSendWhatsapp(
-            `*Permintaan Top-up Baru*\n\nToko: *${hubRequestData.storeName}*\nPengaju: *${hubRequestData.userName}*\nJumlah: *Rp ${hubInvoice.amount_payable.toLocaleString('id-ID')}* (top-up Rp ${amount.toLocaleString('id-ID')} ditambah kode unik Rp ${hubInvoice.unique_code.toLocaleString('id-ID')}, +${tokensToAdd.toLocaleString('id-ID')} Token)\nMetode: *QRIS (payment hub MiraPay)*\nStatus: *Pending*\n\nVerifikasi otomatis dari mutasi GoPay lewat payment hub.`,
+            `*Permintaan Top-up Baru*\n\nToko: *${hubRequestData.storeName}*\nPengaju: *${hubRequestData.userName}*\nJumlah: *Rp ${hubInvoice.amount_payable.toLocaleString('id-ID')}* (top-up Rp ${amount.toLocaleString('id-ID')} ditambah kode unik Rp ${hubInvoice.unique_code.toLocaleString('id-ID')}, +${tokensToAdd.toLocaleString('id-ID')} Token)\nMetode: *QRIS*\nStatus: *Pending*\n\nVerifikasi otomatis dari mutasi GoPay lewat payment hub.`,
             undefined,
             true,
           );

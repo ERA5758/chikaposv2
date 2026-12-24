@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getFirebaseAdmin } from '@/lib/server/firebase-admin';
 import { getOrderReadyFollowUp } from '@/ai/flows/order-ready-follow-up';
+import { consumeUsage } from '@/lib/server/subscription';
 import { internalSendWhatsapp } from '@/lib/server/whatsapp';
 import { formatWhatsappNumber } from '@/lib/utils';
 
@@ -24,6 +25,9 @@ export async function POST(req: NextRequest) {
         if (!customer?.phone) {
             return NextResponse.json({ error: `Pelanggan "${transaction.customerName}" tidak memiliki nomor WhatsApp.` }, { status: 412 });
         }
+
+        // Gerbang kuota WhatsApp paket (kelebihan Rp20/pesan dari saldo token).
+        await consumeUsage(store.id, 'whatsapp');
 
         const nameToAnnounce = customer?.name || transaction.customerName;
         const now = new Date();

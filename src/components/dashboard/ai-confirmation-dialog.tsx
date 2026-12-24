@@ -63,19 +63,32 @@ export function AIConfirmationDialog<T>({
         toast({ variant: 'destructive', title: 'Error', description: 'Pengaturan biaya tidak tersedia.' });
         return;
       }
-      if (pradanaTokenBalance < actualFee) {
-        toast({
-          variant: 'destructive',
-          title: 'Saldo Token Tidak Cukup',
-          description: `Penggunaan fitur ini memerlukan ${actualFee} token, tetapi saldo Anda hanya ${pradanaTokenBalance.toFixed(2)}. Silakan top up.`
-        });
-        setIsOpen(false);
-        return;
-      }
     }
     
     setIsOpen(false);
     setIsProcessing(true);
+
+    // Gerbang kuota AI: paket Growth/Bisnis memakai kuota balasan,
+    // kelebihan memotong saldo token bersama Rp150/balasan,
+    // Starter tanpa AI ditolak server.
+    if (!skipFeeDeduction) {
+      try {
+        const idToken = await auth.currentUser?.getIdToken();
+        const res = await fetch('/api/usage/consume', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+          body: JSON.stringify({ storeId: activeStore.id, kind: 'ai' }),
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data.error || 'Kuota AI tidak tersedia.');
+        }
+      } catch (e) {
+        toast({ variant: 'destructive', title: 'AI Tidak Tersedia', description: (e as Error).message });
+        setIsProcessing(false);
+        return;
+      }
+    }
 
     try {
       const result = await onConfirm();

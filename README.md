@@ -110,3 +110,15 @@ npm run build
 
 Variabel lingkungan: lihat `.env.example`. Rules Firestore/Storage
 harus di-deploy terpisah: `firebase deploy --only firestore:rules,storage`.
+
+## Harga resmi
+
+Paket per outlet/bulan (sumber: `src/lib/subscription-plans.ts`):
+Starter Rp49.000 (kasir + katalog + QRIS, 300 WhatsApp, tanpa AI),
+Growth Rp129.000 (AI CS 1.000 balasan, 1.500 WhatsApp),
+Bisnis Rp299.000 (s.d. 3 outlet, AI CS 3.000 balasan, 4.500 WhatsApp).
+Trial 14 hari fitur Growth untuk toko baru. Tahunan bayar 10 bulan.
+Kelebihan kuota memakai saldo token bersama (top-up min Rp25.000):
+WhatsApp Rp20/pesan, balasan AI Rp150/balasan. Token lama tenant
+terkonversi Rp1.000/token dan tidak hangus — bisa langsung membayar
+paket (Starter = 49 token lama) maupun kelebihan kuota.

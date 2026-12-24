@@ -947,7 +947,7 @@ function SettingsForms({ settings, onSaved }: { settings: any; onSaved: () => vo
             <CardTitle>Notifikasi WhatsApp</CardTitle>
             <CardDescription>
               Dokumen appSettings/whatsappConfig — satu untuk F&B + retail.
-              Device ID WhatsApp (MiraWA)
+              Device ID WhatsApp (gateway)
               hanya dari environment variable WHATSAPP_DEVICE_ID di server
               ({settings.whatsappConfig.deviceIdConfigured ? 'sudah terpasang' : 'belum terpasang'})
               dan tidak pernah disimpan ke Firestore.

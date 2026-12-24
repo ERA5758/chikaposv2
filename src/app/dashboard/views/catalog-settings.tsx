@@ -10,6 +10,7 @@ import { CheckCircle, ExternalLink, QrCode as QrCodeIcon, Star, Calendar, AlertC
 import { useDashboard } from '@/contexts/dashboard-context';
 import { Skeleton } from '@/components/ui/skeleton';
 import { AIConfirmationDialog } from '@/components/dashboard/ai-confirmation-dialog';
+import { SubscriptionPlansCard } from '@/components/dashboard/subscription-plans-card';
 import { useToast } from '@/hooks/use-toast';
 import { auth, db, storage } from '@/lib/firebase';
 import { doc, updateDoc } from 'firebase/firestore';
@@ -353,92 +354,8 @@ export default function CatalogSettings() {
             </CardContent>
         </Card>
 
-        <Card>
-             <CardHeader className="text-center">
-                <CardTitle className="font-headline tracking-wider">Paket Langganan</CardTitle>
-                <CardDescription>
-                    Pilih paket yang paling sesuai dengan kebutuhan bisnis Anda untuk mengaktifkan fitur ini.
-                </CardDescription>
-            </CardHeader>
-            <CardContent className="flex flex-col items-stretch gap-6 md:px-20 lg:px-40">
-                <Card className='flex-1'>
-                    <CardHeader className="text-center">
-                        <CardTitle className="text-xl">Bulanan</CardTitle>
-                        <CardDescription>Fleksibel & Terjangkau</CardDescription>
-                    </CardHeader>
-                    <CardContent className="text-center">
-                        <p className="text-4xl font-bold">{feeSettings.catalogMonthlyFee} <span className="text-base font-normal text-muted-foreground">Token/bulan</span></p>
-                    </CardContent>
-                    <CardFooter>
-                        <AIConfirmationDialog
-                          featureName="Langganan Bulanan"
-                          featureDescription={`Anda akan mengaktifkan atau memperpanjang langganan Katalog Digital Premium selama 1 bulan.`}
-                          feeSettings={feeSettings}
-                          feeToDeduct={feeSettings.catalogMonthlyFee}
-                          onConfirm={() => handleSubscription(1)}
-                          skipFeeDeduction={false}
-                        >
-                            <Button className="w-full" variant="outline">Pilih Paket</Button>
-                        </AIConfirmationDialog>
-                    </CardFooter>
-                </Card>
+        <SubscriptionPlansCard />
 
-                 <Card className="border-primary shadow-lg relative flex-1">
-                    <div className="absolute top-0 left-1/2 -translate-x-1/2 -translate-y-1/2">
-                        <div className="flex items-center gap-1 rounded-full bg-primary px-3 py-1 text-xs font-semibold text-primary-foreground">
-                            <Star className="h-3 w-3" /> Paling Populer
-                        </div>
-                    </div>
-                    <CardHeader className="text-center">
-                        <CardTitle className="text-xl">Setengah Tahun</CardTitle>
-                        <CardDescription>Pilihan Terbaik</CardDescription>
-                    </CardHeader>
-                    <CardContent className="text-center">
-                        <p className="text-4xl font-bold">{feeSettings.catalogSixMonthFee} <span className="text-base font-normal text-muted-foreground">Token/6 bulan</span></p>
-                        {sixMonthSaving > 0 && (
-                            <p className="text-sm text-muted-foreground">Hemat {sixMonthSaving} Token!</p>
-                        )}
-                    </CardContent>
-                    <CardFooter>
-                         <AIConfirmationDialog
-                          featureName="Langganan 6 Bulan"
-                          featureDescription={`Anda akan mengaktifkan atau memperpanjang langganan Katalog Digital Premium selama 6 bulan.`}
-                          feeSettings={feeSettings}
-                          feeToDeduct={feeSettings.catalogSixMonthFee}
-                          onConfirm={() => handleSubscription(6)}
-                          skipFeeDeduction={false}
-                        >
-                           <Button className="w-full">Pilih Paket</Button>
-                        </AIConfirmationDialog>
-                    </CardFooter>
-                </Card>
-
-                 <Card className='flex-1'>
-                    <CardHeader className="text-center">
-                        <CardTitle className="text-xl">Tahunan</CardTitle>
-                        <CardDescription>Nilai Paling Hemat</CardDescription>
-                    </CardHeader>
-                    <CardContent className="text-center">
-                        <p className="text-4xl font-bold">{feeSettings.catalogYearlyFee} <span className="text-base font-normal text-muted-foreground">Token/tahun</span></p>
-                         {yearlySaving > 0 && (
-                            <p className="text-sm text-muted-foreground">Hemat {yearlySaving} Token!</p>
-                        )}
-                    </CardContent>
-                    <CardFooter>
-                         <AIConfirmationDialog
-                          featureName="Langganan Tahunan"
-                          featureDescription={`Anda akan mengaktifkan atau memperpanjang langganan Katalog Digital Premium selama 1 tahun.`}
-                          feeSettings={feeSettings}
-                          feeToDeduct={feeSettings.catalogYearlyFee}
-                          onConfirm={() => handleSubscription(12)}
-                          skipFeeDeduction={false}
-                        >
-                            <Button className="w-full" variant="outline">Pilih Paket</Button>
-                        </AIConfirmationDialog>
-                    </CardFooter>
-                </Card>
-            </CardContent>
-        </Card>
     </div>
   );
 }
