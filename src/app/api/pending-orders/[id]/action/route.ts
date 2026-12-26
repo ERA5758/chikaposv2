@@ -22,17 +22,30 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
     const updated = await applyPendingAction(db, id, caller, payload);
 
-    // WA "siap diambil/dikirim" otomatis; gagal kirim tidak
-    // menggagalkan perubahan status yang sudah tersimpan.
+    // WA "siap diambil/dikirim" otomatis dari nomor WhatsApp toko
+    // lewat MiraHub; gagal/belum terhubung tidak menggagalkan
+    // perubahan status yang sudah tersimpan, statusnya jelas
+    // dikembalikan ke kasir (wa.me manual tetap tersedia).
     let whatsappSent = false;
+    let whatsappStatus: string | null = null;
+    let whatsappMessage: string | null = null;
     if (
       payload.action === 'transition' &&
       (updated.status === 'Siap Diambil' || updated.status === 'Siap Dikirim')
     ) {
-      whatsappSent = await notifyOrderReady(db, updated);
+      const wa = await notifyOrderReady(db, updated);
+      whatsappSent = wa.sent;
+      whatsappStatus = wa.status;
+      whatsappMessage = wa.message;
     }
 
-    return NextResponse.json({ success: true, order: updated, whatsappSent });
+    return NextResponse.json({
+      success: true,
+      order: updated,
+      whatsappSent,
+      whatsappStatus,
+      whatsappMessage,
+    });
   } catch (error) {
     if (error instanceof PendingOrderApiError) {
       return NextResponse.json({ error: error.message }, { status: error.status });

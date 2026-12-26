@@ -169,8 +169,9 @@ function OrderDetailsDialog({
         description:
           body.action === 'transition' && (result.order.status === 'Siap Diambil' || result.order.status === 'Siap Dikirim')
             ? result.whatsappSent
-              ? 'Notifikasi WhatsApp terkirim ke pelanggan.'
-              : 'WhatsApp otomatis tidak terkirim (device belum terpasang/gagal); gunakan tombol Konfirmasi via WA.'
+              ? 'Notifikasi WhatsApp terkirim ke pelanggan dari nomor WhatsApp toko.'
+              : result.whatsappMessage ||
+                'WhatsApp otomatis tidak terkirim; gunakan tombol Konfirmasi via WA (manual dari perangkat ini).'
             : undefined,
       });
       return result;

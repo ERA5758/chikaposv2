@@ -7,7 +7,7 @@
 // utuh ke klien, route hanya mengembalikan publicHubConnection().
 
 import type { Firestore } from 'firebase-admin/firestore';
-import { getFirebaseAdmin } from './firebase-admin';
+import { getFirebaseAdmin } from './firebase-admin.ts';
 import {
   decryptSecret, encryptSecret, secretFingerprint,
 } from '../hub-core.ts';

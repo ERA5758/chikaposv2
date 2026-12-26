@@ -1,13 +1,21 @@
 import { FieldValue, type Firestore } from 'firebase-admin/firestore';
 import { writeAuditLog } from '@/lib/server/superadmin';
 import { pushToUser } from '@/lib/server/web-push';
+import { sendStoreWhatsapp } from '@/lib/server/store-whatsapp';
+import { internalSendWhatsapp } from '@/lib/server/whatsapp';
 
 // Satu-satunya jalur approve/reject top-up, dipakai panel superadmin
 // dan verifikasi otomatis mutasi GoPay. Transaksional: status pending
 // diperiksa di dalam transaksi sehingga saldo token bertambah tepat
 // satu kali, dan satu mutasi GoPay hanya melunaskan satu top-up
-// (klaim di qrisMutationClaims). Cloud Function onTopUpRequestUpdate
-// mengirim notifikasi WhatsApp setelah status berubah.
+// (klaim di qrisMutationClaims). Notifikasi WhatsApp hasil top-up
+// ke owner toko retail dikirim di sini dari nomor WhatsApp toko
+// sendiri lewat MiraHub (26 Des 2026; sebelumnya Cloud Function
+// onTopUpRequestUpdate dari gateway nomor pusat — WA di functions
+// dimatikan, tinggal sinkron subkoleksi). Grup admin platform
+// tetap pengecualian nomor pusat. Belum terhubung/pairing =
+// tidak dikirim dari nomor pusat; hasil top-up tetap terlihat di
+// dashboard + Web Push. Idempoten per pengajuan+status.
 
 export interface TopUpDecisionResult {
   status: number;
@@ -18,6 +26,7 @@ export interface TopUpDecisionResult {
   userId?: string;
   totalAmount?: number;
   storeName?: string;
+  storeType?: string;
 }
 
 export async function decideTopUp(
@@ -95,6 +104,7 @@ export async function decideTopUp(
       userId: request.userId,
       totalAmount: request.totalAmount,
       storeName: request.storeName,
+      storeType: storeDoc.data()?.storeType,
     } as TopUpDecisionResult;
   });
 
@@ -105,6 +115,58 @@ export async function decideTopUp(
       tokensToAdd: result.tokensToAdd,
       ...(extra.mutationId ? { mutationId: extra.mutationId, autoVerified: true } : {}),
     });
+  }
+  // Notifikasi WhatsApp hasil top-up. Owner toko retail: dari
+  // nomor WhatsApp toko sendiri lewat MiraHub (idempoten per
+  // pengajuan+status; belum terhubung = gagal jelas tercatat,
+  // tanpa kiriman nomor pusat/kuota). Toko non-retail tidak
+  // dikirimi dari sini (koneksi MiraHub-nya milik aplikasi
+  // produknya sendiri). Grup admin platform: pengecualian nomor
+  // pusat, sama seperti sebelumnya.
+  if (result.status === 200 && result.storeId) {
+    const approved = decision === 'approve';
+    const formattedTokens = (Number(result.tokensToAdd) || 0).toLocaleString('id-ID');
+    const storeName = result.storeName || 'toko Anda';
+    if (!result.storeType || result.storeType === 'retail') {
+      try {
+        let ownerWhatsapp = '';
+        let ownerName = 'Pelanggan';
+        if (result.userId) {
+          const userDoc = await db.collection('users').doc(result.userId).get();
+          if (userDoc.exists) {
+            ownerWhatsapp = String(userDoc.data()?.whatsapp || '');
+            ownerName = String(userDoc.data()?.name || ownerName);
+          }
+        }
+        if (ownerWhatsapp) {
+          const message = approved
+            ? `✅ *Top-up Disetujui!*\n\nHalo ${ownerName},\nPermintaan top-up Anda untuk toko *${storeName}* telah disetujui.\n\nSejumlah *${formattedTokens} token* telah ditambahkan ke saldo Anda.\n\nTerima kasih!`
+            : `❌ *Top-up Ditolak*\n\nHalo ${ownerName},\nMohon maaf, permintaan top-up Anda untuk toko *${storeName}* sejumlah ${formattedTokens} token telah ditolak.\n\nSilakan periksa bukti transfer Anda dan coba lagi, atau hubungi admin jika ada pertanyaan.`;
+          const wa = await sendStoreWhatsapp(db, {
+            storeId: result.storeId,
+            to: ownerWhatsapp,
+            message,
+            kind: 'topup_decided',
+            eventId: `${requestId}:${result.newStatus || decision}`,
+          });
+          if (!wa.sent) {
+            console.info(
+              `Notifikasi hasil top-up ke owner tidak terkirim (${wa.status}) untuk toko ${result.storeId}.`,
+            );
+          }
+        }
+      } catch (error) {
+        console.error('Gagal mengirim notifikasi hasil top-up ke owner:', error);
+      }
+    }
+    try {
+      const adminMessage = approved
+        ? `✅ *Top-up Disetujui*\n\nPermintaan dari: *${storeName}*\nJumlah: *${formattedTokens} token*\n\nStatus berhasil diperbarui dan saldo toko telah ditambahkan.`
+        : `❌ *Top-up Ditolak*\n\nPermintaan dari: *${storeName}*\nJumlah: *${formattedTokens} token*\n\nStatus berhasil diperbarui. Tidak ada perubahan pada saldo toko.`;
+      await internalSendWhatsapp(adminMessage, undefined, true);
+    } catch (error) {
+      console.error('Gagal mengirim notifikasi hasil top-up ke grup admin:', error);
+    }
   }
   // Web Push ke pengaju top-up (di samping notifikasi WhatsApp yang
   // sudah ada). Env VAPID kosong = dilewati diam-diam di pushToUser.

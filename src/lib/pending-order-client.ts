@@ -32,7 +32,12 @@ export async function pendingOrderAction(
     method?: string;
     cashReceived?: number;
   },
-): Promise<{ order: PendingOrder; whatsappSent: boolean }> {
+): Promise<{
+  order: PendingOrder;
+  whatsappSent: boolean;
+  whatsappStatus?: string | null;
+  whatsappMessage?: string | null;
+}> {
   return pendingApi(`/api/pending-orders/${orderId}/action`, body);
 }
 

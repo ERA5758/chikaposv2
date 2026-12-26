@@ -13,8 +13,7 @@ import {
   validateCatalogOrder,
   type CatalogProductData,
 } from '@/lib/server/catalog-order';
-import { internalSendWhatsapp } from '@/lib/server/whatsapp';
-import { formatWhatsappNumber } from '@/lib/utils';
+import { sendStoreWhatsapp, type StoreWhatsappResult } from '@/lib/server/store-whatsapp';
 import {
   canTransitionPending,
   claimState,
@@ -564,13 +563,19 @@ export async function expirePendingOrders(db: Firestore, storeId?: string): Prom
 }
 
 /**
- * Kirim WA "pesanan siap" ke pelanggan. Kegagalan tidak melempar
- * error ke pemanggil: perubahan status tidak boleh ikut gagal.
+ * Kirim WA "pesanan siap" ke pelanggan dari nomor WhatsApp toko
+ * sendiri lewat MiraHub (26 Des 2026; sebelumnya gateway nomor
+ * pusat). Belum terhubung/pairing = status gagal jelas, tidak
+ * dikirim dari nomor pusat, kuota tidak terpotong; kasir tetap
+ * bisa wa.me manual. Idempoten per order+status siap. Kegagalan
+ * tidak melempar error ke pemanggil: perubahan status tidak
+ * boleh ikut gagal.
  */
-export async function notifyOrderReady(db: Firestore, order: PendingOrder): Promise<boolean> {
+export async function notifyOrderReady(
+  db: Firestore,
+  order: PendingOrder,
+): Promise<StoreWhatsappResult> {
   try {
-    const phone = formatWhatsappNumber(order.customer?.phone ?? '');
-    if (!phone) return false;
     const storeSnap = await db.collection('stores').doc(order.storeId).get();
     const storeName = storeSnap.data()?.name ?? 'toko kami';
     const remaining = remainingAmountOf(order);
@@ -585,10 +590,20 @@ export async function notifyOrderReady(db: Firestore, order: PendingOrder): Prom
     const message =
       `Halo ${order.customer.name}, pesanan Anda ${order.orderCode ? `(${order.orderCode}) ` : ''}` +
       `di *${storeName}* sudah ${readyText}.${remainingText}\nTerima kasih!`;
-    await internalSendWhatsapp(message, phone);
-    return true;
+    return await sendStoreWhatsapp(db, {
+      storeId: order.storeId,
+      to: order.customer?.phone ?? '',
+      message,
+      kind: 'pending_order_ready',
+      eventId: `${order.id}:${order.status}`,
+    });
   } catch (error) {
     console.error('Gagal mengirim WA pesanan siap:', error);
-    return false;
+    return {
+      status: 'error',
+      sent: false,
+      message: 'Pengiriman WhatsApp gagal. Coba lagi, atau kirim manual lewat tombol wa.me.',
+      idempotencyKey: '',
+    };
   }
 }

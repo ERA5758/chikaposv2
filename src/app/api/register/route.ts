@@ -81,6 +81,12 @@ export async function POST(req: NextRequest) {
     }, { db }).catch(() => null);
 
     // --- Handle WhatsApp notifications directly ---
+    // Pengecualian nomor pusat yang disengaja (audit 26 Des
+    // 2026): selamat datang owner baru (toko baru dibuat, nomor
+    // WhatsApp toko belum terhubung/pairing di MiraHub sehingga
+    // belum bisa mengirim dari nomor toko) dan grup admin
+    // platform (penerima internal platform). Notifikasi toko
+    // berikutnya dikirim dari nomor toko lewat MiraHub.
     (async () => {
         try {
             // Notify User

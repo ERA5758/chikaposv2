@@ -3,7 +3,7 @@ import { getFirebaseAdmin } from '@/lib/server/firebase-admin';
 import { internalSendWhatsapp } from '@/lib/server/whatsapp';
 import { getTransactionFeeSettings } from '@/lib/server/app-settings';
 import { isRetailTopUpAmount, pickRetailUniqueCode } from '@/lib/topup-unique';
-import { formatWhatsappNumber } from '@/lib/utils';
+import { sendStoreWhatsapp } from '@/lib/server/store-whatsapp';
 import { retailProofStoreId } from '@/lib/server/r2';
 import { createHubInvoice, paymentHubConfig } from '@/lib/server/payment-hub';
 
@@ -121,6 +121,8 @@ export async function POST(req: NextRequest) {
       });
 
       (async () => {
+        // Hanya grup admin platform (pengecualian nomor pusat);
+        // owner melihat status pengajuan + QRIS di dashboard.
         try {
           await internalSendWhatsapp(
             `*Permintaan Top-up Baru*\n\nToko: *${hubRequestData.storeName}*\nPengaju: *${hubRequestData.userName}*\nJumlah: *Rp ${hubInvoice.amount_payable.toLocaleString('id-ID')}* (top-up Rp ${amount.toLocaleString('id-ID')} ditambah kode unik Rp ${hubInvoice.unique_code.toLocaleString('id-ID')}, +${tokensToAdd.toLocaleString('id-ID')} Token)\nMetode: *QRIS*\nStatus: *Pending*\n\nVerifikasi otomatis dari mutasi GoPay lewat payment hub.`,
@@ -203,16 +205,34 @@ export async function POST(req: NextRequest) {
     });
 
     (async () => {
+      // Grup admin platform = pengecualian nomor pusat (penerima
+      // internal platform, bukan tenant). Konfirmasi ke owner
+      // pengaju dikirim dari nomor WhatsApp toko sendiri lewat
+      // MiraHub; belum terhubung = tidak dikirim dari nomor pusat
+      // dan pengajuan tetap terlihat di dashboard/superadmin.
       try {
         const adminMessage = `*Permintaan Top-up Baru*\n\nToko: *${newRequestData.storeName}*\nPengaju: *${newRequestData.userName}*\nJumlah: *Rp ${picked.totalAmount.toLocaleString('id-ID')}* (+${tokensToAdd.toLocaleString('id-ID')} Token)\nMetode: *${method === 'qris' ? 'QRIS' : 'Transfer Bank'}*\nStatus: *Pending*\n\n${proofUrl ? (proofUrl.startsWith('r2://') ? 'Bukti pembayaran: lihat di panel Superadmin.' : `Lihat bukti: ${proofUrl}`) : 'Verifikasi otomatis dari mutasi GoPay.'}`;
         await internalSendWhatsapp(adminMessage, undefined, true);
+      } catch (whatsappError) {
+        console.error('Error sending top-up admin notification:', whatsappError);
+      }
+      try {
         const userWhatsapp = user?.whatsapp;
         if (userWhatsapp) {
           const userMessage = `Halo *${newRequestData.userName}*, pengajuan top up Pradana Token Anda untuk toko *${newRequestData.storeName}* sebesar *Rp ${picked.totalAmount.toLocaleString('id-ID')}* telah berhasil kami terima dan sedang dalam proses verifikasi.`;
-          await internalSendWhatsapp(userMessage, formatWhatsappNumber(userWhatsapp));
+          const wa = await sendStoreWhatsapp(db, {
+            storeId,
+            to: userWhatsapp,
+            message: userMessage,
+            kind: 'topup_submitted',
+            eventId: requestRef.id,
+          });
+          if (!wa.sent) {
+            console.info(`Notifikasi top-up ke owner tidak terkirim (${wa.status}) untuk toko ${storeId}.`);
+          }
         }
       } catch (whatsappError) {
-        console.error('Error sending top-up notifications:', whatsappError);
+        console.error('Error sending top-up user notification:', whatsappError);
       }
     })();
 

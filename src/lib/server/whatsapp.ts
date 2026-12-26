@@ -3,6 +3,12 @@
 import { resolveWhatsappGatewayBaseUrl } from './whatsapp-gateway';
 
 /**
+ * Gateway nomor pusat platform — HANYA untuk pengecualian yang
+ * penerimanya bukan tenant/pelanggan toko: grup admin platform
+ * dan selamat datang owner yang baru mendaftar (belum punya
+ * nomor toko terhubung). Notifikasi berkaitan toko/pelanggan
+ * wajib lewat sendStoreWhatsapp (nomor toko via MiraHub).
+ *
  * Sends a WhatsApp message via the internal WhatsApp gateway
  * (WHATSAPP_GATEWAY_URL may override the default). Format:
  * device_id + number/group + message.

@@ -1,13 +1,8 @@
-
 'use server';
 import { onDocumentCreated, onDocumentUpdated } from "firebase-functions/v2/firestore";
-import { onSchedule } from "firebase-functions/v2/scheduler";
 import * as logger from "firebase-functions/logger";
-import { getFirestore, FieldValue, Timestamp } from "firebase-admin/firestore";
+import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import { initializeApp, getApps } from "firebase-admin/app";
-import { subDays } from "date-fns";
-import { format } from "date-fns/format";
-import { id as idLocale } from "date-fns/locale";
 
 // Initialize Firebase Admin SDK if not already initialized
 if (getApps().length === 0) {
@@ -15,93 +10,19 @@ if (getApps().length === 0) {
 }
 const db = getFirestore();
 
-interface WhatsappSettings {
-  deviceId?: string;
-  adminGroup?: string;
-}
+// Catatan WhatsApp (26 Des 2026): functions ini TIDAK lagi
+// mengirim WhatsApp. Notifikasi hasil top-up ke owner + grup
+// admin dan ringkasan penjualan harian dipindah ke server
+// Next.js Retail (decideTopUp + cron daily-sales-summary) yang
+// mengirim dari nomor WhatsApp toko sendiri lewat MiraHub;
+// gateway nomor pusat di functions dimatikan. Deploy functions
+// diperlukan agar versi lama yang masih mengirim dari nomor
+// pusat berhenti.
 
-/**
- * Retrieves WhatsApp settings directly from environment variables.
- */
-function getWhatsappSettings(): WhatsappSettings {
-  const deviceId = process.env.WHATSAPP_DEVICE_ID;
-  const adminGroup = process.env.WHATSAPP_ADMIN_GROUP;
-
-  if (!deviceId) {
-    logger.warn("WHATSAPP_DEVICE_ID environment variable is not set.");
-  }
-  if (!adminGroup) {
-    logger.warn("WHATSAPP_ADMIN_GROUP environment variable is not set.");
-  }
-
-  return { deviceId, adminGroup };
-}
-
-// Base URL gateway WhatsApp MiraWA internal: default
-// https://mirawa.up.railway.app, WHATSAPP_GATEWAY_URL boleh
-// override. Hanya https,
-// supaya device_id tidak terkirim ke alamat sembarangan. Env ini
-// milik Firebase Functions sendiri, terpisah dari env Vercel.
-function resolveWhatsappGatewayBaseUrl(): string {
-    const value = (process.env.WHATSAPP_GATEWAY_URL ?? '').trim();
-    if (!value) return 'https://mirawa.up.railway.app';
-    let url: URL;
-    try {
-        url = new URL(value);
-    } catch {
-        throw new Error('WHATSAPP_GATEWAY_URL tidak valid; pesan WhatsApp tidak dikirim.');
-    }
-    if (url.protocol !== 'https:') {
-        throw new Error('WHATSAPP_GATEWAY_URL harus https; pesan WhatsApp tidak dikirim.');
-    }
-    const path = url.pathname.replace(/\/+$/, '');
-    return `${url.origin}${path}`;
-}
-
-async function internalSendWhatsapp(deviceId: string, target: string, message: string, isGroup: boolean = false) {
-    const formData = new FormData();
-    formData.append('device_id', deviceId);
-    formData.append(isGroup ? 'group' : 'number', target);
-    formData.append('message', message);
-    const endpoint = isGroup ? 'sendGroup' : 'send';
-
-    try {
-        // Melempar galat jelas bila env tidak valid, sebelum terkirim.
-        const webhookUrl = `${resolveWhatsappGatewayBaseUrl()}/api/${endpoint}`;
-        const fetch = (await import('node-fetch')).default;
-        const response = await fetch(webhookUrl, {
-            method: 'POST',
-            body: formData,
-        });
-
-        // Body bisa bukan JSON (mis. halaman galat proxy); jangan crash.
-        const responseJson: { status?: string; reason?: string } | null =
-            await response.json().catch(() => null);
-        if (!response.ok) {
-            logger.error('WhatsApp gateway API HTTP Error:', { status: response.status, body: responseJson });
-        } else if (responseJson?.status === 'error') {
-            logger.error('WhatsApp gateway API Error:', responseJson.reason);
-        }
-    } catch (error) {
-        logger.error("Failed to send WhatsApp message:", error);
-    }
-}
-
-function formatWhatsappNumber(nomor: string | number): string {
-    if (!nomor) return '';
-    let nomorStr = String(nomor).replace(/\D/g, '');
-    if (nomorStr.startsWith('0')) {
-        return '62' + nomorStr.substring(1);
-    }
-    if (nomorStr.startsWith('8')) {
-        return '62' + nomorStr;
-    }
-    return nomorStr;
-}
 
 /**
  * Main function to handle all queued tasks.
- * It now orchestrates order processing, distribution, and WhatsApp notifications.
+ * It orchestrates order processing and distribution.
  */
 export const processPujaseraQueue = onDocumentCreated("Pujaseraqueue/{jobId}", async (event) => {
     const snapshot = event.data;
@@ -283,6 +204,13 @@ export const onTopUpRequestCreate = onDocumentCreated("topUpRequests/{requestId}
  * Handles logic when a top-up request is updated (approved/rejected).
  * Sends notifications to the customer and admin group.
  */
+
+/**
+ * Handles logic when a top-up request is updated (approved/rejected).
+ * Only syncs the status back to the store's subcollection;
+ * WhatsApp notifications are sent by the Next.js server
+ * (decideTopUp) from the store's own WhatsApp number.
+ */
 export const onTopUpRequestUpdate = onDocumentUpdated("topUpRequests/{requestId}", async (event) => {
   const before = event.data?.before.data();
   const after = event.data?.after.data();
@@ -295,156 +223,20 @@ export const onTopUpRequestUpdate = onDocumentUpdated("topUpRequests/{requestId}
   if (before.status !== 'pending' || before.status === after.status) {
     return;
   }
-  
-  const { storeId, storeName, status, tokensToAdd, userId } = after;
+
+  const { storeId } = after;
   const requestId = event.params.requestId;
 
-  if (!storeId || !storeName) {
-    logger.error(`Request ${requestId} is missing 'storeId' or 'storeName'. Cannot process update.`);
+  if (!storeId) {
+    logger.error(`Request ${requestId} is missing 'storeId'. Cannot process update.`);
     return;
   }
 
-  // Sync the status update back to the store's subcollection
   try {
     const historyRef = db.collection('stores').doc(storeId).collection('topUpRequests').doc(requestId);
     await historyRef.update({ status: after.status, processedAt: FieldValue.serverTimestamp() });
     logger.info(`Synced status update for request ${requestId} to store ${storeId}`);
   } catch (syncError) {
     logger.error(`Failed to sync status for request ${requestId} to store ${storeId}:`, syncError);
-    // Continue with notifications even if sync fails
   }
-  
-  const { deviceId, adminGroup } = getWhatsappSettings();
-  if (!deviceId) {
-      logger.error("WhatsApp Device ID not configured. Cannot send top-up update notifications.");
-      return;
-  }
-
-  const formattedAmount = (tokensToAdd || 0).toLocaleString('id-ID');
-  
-  let customerWhatsapp = '';
-  let customerName = after.userName || 'Pelanggan';
-
-  if (userId) {
-      try {
-        const userDoc = await db.collection('users').doc(userId).get();
-        if (userDoc.exists) {
-            customerWhatsapp = userDoc.data()?.whatsapp || '';
-            customerName = userDoc.data()?.name || customerName;
-        }
-      } catch (userError) {
-          logger.error(`Could not fetch user document for UID ${userId}:`, userError);
-      }
-  }
-
-  let customerMessage = '';
-  let adminMessage = '';
-
-  if (status === 'disetujui') {
-      customerMessage = `✅ *Top-up Disetujui!*\n\nHalo ${customerName},\nPermintaan top-up Anda untuk toko *${storeName}* telah disetujui.\n\nSejumlah *${formattedAmount} token* telah ditambahkan ke saldo Anda.\n\nTerima kasih!`;
-      adminMessage = `✅ *Top-up Disetujui*\n\nPermintaan dari: *${storeName}*\nJumlah: *${formattedAmount} token*\n\nStatus berhasil diperbarui dan saldo toko telah ditambahkan.`;
-  } else if (status === 'ditolak') {
-      customerMessage = `❌ *Top-up Ditolak*\n\nHalo ${customerName},\nMohon maaf, permintaan top-up Anda untuk toko *${storeName}* sejumlah ${formattedAmount} token telah ditolak.\n\nSilakan periksa bukti transfer Anda dan coba lagi, atau hubungi admin jika ada pertanyaan.`;
-      adminMessage = `❌ *Top-up Ditolak*\n\nPermintaan dari: *${storeName}*\nJumlah: *${formattedAmount} token*\n\nStatus berhasil diperbarui. Tidak ada perubahan pada saldo toko.`;
-  } else {
-      return;
-  }
-
-  try {
-      // Notify customer directly
-      if (customerWhatsapp) {
-          const formattedPhone = formatWhatsappNumber(customerWhatsapp);
-          await internalSendWhatsapp(deviceId, formattedPhone, customerMessage, false);
-          logger.info(`Sent '${status}' notification for customer ${customerName} of store ${storeId}`);
-      } else {
-          logger.warn(`User ${userId} for store ${storeId} does not have a WhatsApp number. Cannot send notification.`);
-      }
-      
-      // Notify admin group directly
-      if (adminGroup) {
-          await internalSendWhatsapp(deviceId, adminGroup, adminMessage, true);
-          logger.info(`Sent '${status}' notification for admin group for request from ${storeName}.`);
-      }
-
-  } catch (error) {
-      logger.error(`Failed to send notifications for request ${requestId}:`, error);
-  }
-});
-
-
-export const sendDailySalesSummary = onSchedule({
-    schedule: "1 0 * * *", // Runs at 00:01 every day
-    timeZone: "Asia/Jakarta",
-}, async (event) => {
-    logger.info("Memulai pengiriman ringkasan penjualan harian...");
-    try {
-        const storesSnapshot = await db.collection('stores').get();
-        if (storesSnapshot.empty) {
-            logger.info("Tidak ada toko yang terdaftar. Proses dihentikan.");
-            return;
-        }
-
-        const { deviceId } = getWhatsappSettings();
-        if (!deviceId) {
-            logger.error("WhatsApp Device ID not configured. Cannot send daily summaries.");
-            return;
-        }
-
-        const promises = storesSnapshot.docs.map(async (storeDoc) => {
-            const store = storeDoc.data();
-            const storeId = storeDoc.id;
-
-            if (store.notificationSettings?.dailySummaryEnabled === false) {
-                logger.info(`Pengiriman ringkasan harian dinonaktifkan untuk toko: ${store.name}`);
-                return;
-            }
-            
-            if (!store.adminUids || store.adminUids.length === 0) {
-                logger.warn(`Toko ${store.name} tidak memiliki admin.`);
-                return;
-            }
-
-            const today = new Date();
-            const yesterday = subDays(today, 1);
-            const startOfDayTs = Timestamp.fromDate(new Date(yesterday.setHours(0, 0, 0, 0)));
-            const endOfDayTs = Timestamp.fromDate(new Date(yesterday.setHours(23, 59, 59, 999)));
-
-            const transactionsSnapshot = await db.collectionGroup('transactions')
-                .where('storeId', '==', storeId)
-                .where('createdAt', '>=', startOfDayTs.toDate().toISOString())
-                .where('createdAt', '<=', endOfDayTs.toDate().toISOString())
-                .get();
-
-            let totalRevenue = 0;
-            const totalTransactions = transactionsSnapshot.size;
-            transactionsSnapshot.forEach(txDoc => {
-                totalRevenue += txDoc.data().totalAmount || 0;
-            });
-
-            logger.info(`Toko: ${store.name}, Omset Kemarin: Rp ${totalRevenue}, Transaksi: ${totalTransactions}`);
-
-            const adminDocs = await Promise.all(
-                store.adminUids.map((uid: string) => db.collection('users').doc(uid).get())
-            );
-
-            const formattedDate = format(yesterday, "EEEE, d MMMM yyyy", { locale: idLocale });
-
-            for (const adminDoc of adminDocs) {
-                if (adminDoc.exists) {
-                    const adminData = adminDoc.data();
-                    if (adminData && adminData.whatsapp) {
-                        const message = `*Ringkasan Harian Chika POS*\n*${store.name}* - ${formattedDate}\n\nHalo *${adminData.name}*, berikut adalah ringkasan penjualan Anda kemarin:\n- *Total Omset*: Rp ${totalRevenue.toLocaleString('id-ID')}\n- *Jumlah Transaksi*: ${totalTransactions}\n\nTerus pantau dan optimalkan performa penjualan Anda melalui dasbor Chika. Semangat selalu! 💪\n\n_Apabila tidak berkenan, fitur ini dapat dinonaktifkan di menu Pengaturan._`;
-                        
-                        const formattedPhone = formatWhatsappNumber(adminData.whatsapp);
-                        await internalSendWhatsapp(deviceId, formattedPhone, message, false);
-                        logger.info(`Laporan harian berhasil dikirim untuk ${adminData.name} (${store.name})`);
-                    }
-                }
-            }
-        });
-        await Promise.all(promises);
-        logger.info("Pengiriman ringkasan penjualan harian selesai.");
-    } catch (error) {
-        logger.error("Error dalam fungsi terjadwal sendDailySalesSummary:", error);
-    }
 });
