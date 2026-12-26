@@ -11,8 +11,14 @@ rules_version = '2';
 // Paguyuban, dan Pujasera sebelum deploy rules dari mana pun,
 // agar tidak ada aplikasi yang kehilangan perlindungan/aksesnya.
 //
-// Status: versi empat aplikasi ini disiapkan 23 Des 2026 untuk
-// di-deploy menggantikan rules gabungan tiga aplikasi.
+// Status: versi gabungan ini disatukan 26 Des 2026 dari rules
+// keempat repo (yang sebelumnya berbeda-beda: persetujuan
+// Follow Up Cerdas + riwayat potongan, langganan/saldo token
+// bersama, koneksi MiraHub, pendaftaran via chat, dan koleksi
+// server-only lain hanya ada di sebagian repo). Isinya union
+// terketat keempatnya: tidak ada akses yang lebih longgar dari
+// rules repo mana pun. Deploy ke Firebase bersama tetap harus
+// dilakukan sekali sesudah file identik ini ada di empat repo.
 // ============================================================
 // Basis file ini adalah rules gabungan tiga aplikasi tersebut;
 // tambahan grup (Paguyuban/Pujasera): role
@@ -128,6 +134,17 @@ service cloud.firestore {
           .data.get('pujaseraGroupSlug', '') == myGroupSlug();
     }
 
+    // Pengelola grup pada dokumen grupnya SENDIRI (pemilik saldo
+    // lokasi/paguyuban itu), bukan pada dokumen tenant/UMKM
+    // anggota: riwayat potongan/langganan tenant tetap hanya
+    // owner/admin tenant itu, pengelola kawasan tidak ikut
+    // membaca saldo UMKM.
+    function isGroupAdminOwnGroupDoc(storeId) {
+      return isGroupAdminOfStore(storeId) &&
+        get(/databases/$(database)/documents/stores/$(storeId))
+          .data.get('paguyubanRole', '') == 'group';
+    }
+
     // ---- Pengguna ----
     match /users/{userId} {
       // Diri sendiri, rekan satu toko, atau superadmin.
@@ -202,6 +219,40 @@ service cloud.firestore {
           // transaksi grup dan menandai lunas.
           myUser().role != 'pujasera_cashier' &&
           request.resource.data.pradanaTokenBalance == resource.data.pradanaTokenBalance &&
+          // Langganan + saldo token bersama + pemakaian kuota
+          // hanya diubah server (checkout QRIS sekali klik /
+          // saldo token / webhook lunas / pencatat kuota WA-AI),
+          // tidak pernah langsung dari klien: tenant tidak bisa
+          // menaikkan paketnya, memperpanjang trial, mengisi
+          // saldo, atau mereset penghitung kuota sendiri.
+          request.resource.data.get('subscriptionPlan', '') ==
+            resource.data.get('subscriptionPlan', '') &&
+          request.resource.data.get('subscriptionBilling', '') ==
+            resource.data.get('subscriptionBilling', '') &&
+          request.resource.data.get('subscriptionExpiry', '') ==
+            resource.data.get('subscriptionExpiry', '') &&
+          request.resource.data.get('subscriptionOutlets', 0) ==
+            resource.data.get('subscriptionOutlets', 0) &&
+          request.resource.data.get('trialEndsAt', '') ==
+            resource.data.get('trialEndsAt', '') &&
+          request.resource.data.get('hasUsedCatalogTrial', false) ==
+            resource.data.get('hasUsedCatalogTrial', false) &&
+          request.resource.data.get('hasUsedTrial14', false) ==
+            resource.data.get('hasUsedTrial14', false) &&
+          request.resource.data.get('sharedTokenBalanceRp', 0) ==
+            resource.data.get('sharedTokenBalanceRp', 0) &&
+          request.resource.data.get('usagePeriod', '') ==
+            resource.data.get('usagePeriod', '') &&
+          request.resource.data.get('whatsappUsedThisPeriod', 0) ==
+            resource.data.get('whatsappUsedThisPeriod', 0) &&
+          request.resource.data.get('aiUsedThisPeriod', 0) ==
+            resource.data.get('aiUsedThisPeriod', 0) &&
+          request.resource.data.get('usageMonth', '') ==
+            resource.data.get('usageMonth', '') &&
+          request.resource.data.get('whatsappUsageCount', 0) ==
+            resource.data.get('whatsappUsageCount', 0) &&
+          request.resource.data.get('aiUsageCount', 0) ==
+            resource.data.get('aiUsageCount', 0) &&
           request.resource.data.adminUids == resource.data.adminUids &&
           request.resource.data.get('catalogSubscriptionExpiry', '') ==
             resource.data.get('catalogSubscriptionExpiry', '') &&
@@ -218,10 +269,72 @@ service cloud.firestore {
           // isPosEnabled tenant hanya boleh diubah admin grup,
           // tenant tidak bisa mengaktifkan dirinya lagi.
           request.resource.data.get('isPosEnabled', true) ==
-            resource.data.get('isPosEnabled', true));
+            resource.data.get('isPosEnabled', true) &&
+          // Persetujuan Follow Up Cerdas (tarif gabungan 0,25
+          // token: teks AI 0,1 + Panggil Suara 0,15) hanya diubah
+          // server sesudah cek owner/admin pemilik saldo, di
+          // semua nama field keempat aplikasi: F&B
+          // (followUpCerdasEnabled + versi), Paguyuban (cermin
+          // followUpCerdasSettings; otoritatifnya di root
+          // followUpConsents server-only), Pujasera
+          // (followUpSmartEnabled + versi), Retail (otoritatif
+          // di root followUpConsents server-only).
+          request.resource.data.get('followUpCerdasEnabled', false) ==
+            resource.data.get('followUpCerdasEnabled', false) &&
+          request.resource.data.get('followUpCerdasConsentVersion', 0) ==
+            resource.data.get('followUpCerdasConsentVersion', 0) &&
+          request.resource.data.get('followUpCerdasConsentAtMs', 0) ==
+            resource.data.get('followUpCerdasConsentAtMs', 0) &&
+          request.resource.data.get('followUpCerdasConsentByUid', '') ==
+            resource.data.get('followUpCerdasConsentByUid', '') &&
+          request.resource.data.get('followUpCerdasSettings', {}) ==
+            resource.data.get('followUpCerdasSettings', {}) &&
+          request.resource.data.get('followUpSmartEnabled', false) ==
+            resource.data.get('followUpSmartEnabled', false) &&
+          request.resource.data.get('followUpSmartConsentVersion', 0) ==
+            resource.data.get('followUpSmartConsentVersion', 0) &&
+          request.resource.data.get('followUpSmartConsentUpdatedAt', '') ==
+            resource.data.get('followUpSmartConsentUpdatedAt', '') &&
+          request.resource.data.get('followUpSmartConsentUpdatedBy', '') ==
+            resource.data.get('followUpSmartConsentUpdatedBy', ''));
 
+      // Riwayat penyesuaian/potongan token (termasuk potongan
+      // Follow Up Cerdas 0,1 teks + 0,15 suara): hanya
+      // owner/admin pemilik saldo yang membaca — admin toko/
+      // UMKM/tenant itu, atau pengelola pada dokumen grupnya
+      // sendiri — kasir/dapur/staf lain dan pengelola kawasan
+      // atas UMKM anggota tidak ikut. Tulis hanya server.
       match /tokenAdjustments/{documentId} {
-        allow read: if isSuperAdmin() || isStoreMember(storeId);
+        allow read: if isSuperAdmin() || isStoreAdmin(storeId) ||
+          isGroupAdminOwnGroupDoc(storeId);
+        allow write: if false;
+      }
+
+      // Catatan potongan idempoten Follow Up Cerdas per
+      // toko/UMKM: pembaca sama seperti tokenAdjustments,
+      // tulis hanya API server (Admin SDK).
+      match /followUpCharges/{documentId} {
+        allow read: if isSuperAdmin() || isStoreAdmin(storeId) ||
+          isGroupAdminOwnGroupDoc(storeId);
+        allow write: if false;
+      }
+
+      // Riwayat order checkout langganan sekali klik: owner/
+      // admin pemilik dokumen membaca, tulis hanya API server
+      // (Admin SDK) agar status lunas/paket tidak bisa diubah
+      // dari klien.
+      match /subscriptionOrders/{documentId} {
+        allow read: if isSuperAdmin() || isStoreAdmin(storeId) ||
+          isGroupAdminOwnGroupDoc(storeId);
+        allow write: if false;
+      }
+
+      // Riwayat top-up toko: anggota toko membaca riwayatnya,
+      // pengajuan + persetujuan hanya lewat API server agar
+      // status lunas tidak bisa diubah dari klien.
+      match /topUpRequests/{documentId} {
+        allow read: if isSuperAdmin() || isStoreMember(storeId) ||
+          isGroupAdminOwnGroupDoc(storeId);
         allow write: if false;
       }
 
@@ -312,8 +425,21 @@ service cloud.firestore {
         allow write: if isSuperAdmin() || isStoreMember(storeId);
       }
 
+      // Subkoleksi lain milik toko (pengaturan, promosi, dll):
+      // anggota toko itu, atau pengelola pada dokumen grupnya
+      // sendiri — pengelola kawasan/lokasi tidak menulis
+      // subkoleksi UMKM/tenant anggota (akses grup ke tenant
+      // hanya yang eksplisit di atas: produk/transaksi/meja
+      // baca, tandai lunas terpusat, isPosEnabled).
+      // Koleksi uang/riwayat di atas WAJIB dikecualikan di sini:
+      // tanpa pengecualian, aturan generik ini mengalahkan
+      // "write: if false" pada match spesifiknya (rules
+      // Firestore bersifat OR antar-match).
       match /{subcollection}/{documentId} {
         allow read, write: if subcollection != 'tokenAdjustments' &&
+          subcollection != 'followUpCharges' &&
+          subcollection != 'subscriptionOrders' &&
+          subcollection != 'topUpRequests' &&
           subcollection != 'products' &&
           subcollection != 'transactions' &&
           subcollection != 'customers' &&
@@ -327,7 +453,7 @@ service cloud.firestore {
           subcollection != 'cashMovements' &&
           subcollection != 'cashierShiftState' &&
           (isSuperAdmin() || isStoreMember(storeId) ||
-            isGroupAdminOfStore(storeId));
+            isGroupAdminOwnGroupDoc(storeId));
       }
     }
 
@@ -404,16 +530,69 @@ service cloud.firestore {
       allow read, write: if isSuperAdmin();
     }
 
-    // Koneksi MiraHub toko (API key + webhook secret terenkripsi
-    // AES-256-GCM): hanya server (Admin SDK), tidak pernah dibaca
-    // klien; tenant melihat status lewat API terautentikasi.
+    // ---- Koleksi root server-only (Admin SDK) ----
+    // Semuanya default-deny juga oleh match penutup di bawah;
+    // ditulis eksplisit agar tidak ada aturan generik di masa
+    // depan yang tidak sengaja membukanya, dan agar keempat
+    // repo terlihat sama perlindungannya.
+
+    // Order checkout QRIS langganan (termasuk payload QRIS):
+    // tenant membaca riwayat + kuitansi lewat API
+    // terautentikasi / subkoleksi tokonya, bukan root ini.
+    match /subscriptionOrders/{orderId} {
+      allow read, write: if false;
+    }
+
+    // Koneksi MiraHub toko/UMKM/lokasi (API key + webhook
+    // secret terenkripsi AES-256-GCM): F&B memakai nama
+    // mirahubConnections, Retail/Paguyuban/Pujasera memakai
+    // hubConnections. Tenant hanya melihat status + 4
+    // karakter terakhir lewat API terautentikasi.
+    match /mirahubConnections/{storeId} {
+      allow read, write: if false;
+    }
     match /hubConnections/{storeId} {
       allow read, write: if false;
     }
 
-    // Order checkout QRIS langganan: server-only (Admin SDK).
-    // Tenant membaca riwayat + kuitansi lewat API terautentikasi.
-    match /subscriptionOrders/{orderId} {
+    // Pendaftaran toko via chat WhatsApp: catatan idempotensi,
+    // ikatan nomor WA ke trial, kunci satu trial per nomor,
+    // dan rate limit — tidak pernah dibaca klien.
+    match /wa_signups/{documentId} {
+      allow read, write: if false;
+    }
+    match /wa_signup_wa/{documentId} {
+      allow read, write: if false;
+    }
+    match /wa_signup_rate/{documentId} {
+      allow read, write: if false;
+    }
+    match /waSignupLocks/{documentId} {
+      allow read, write: if false;
+    }
+
+    // Follow Up Pesanan Cerdas: persetujuan otoritatif
+    // Retail/Paguyuban, ledger potongan idempoten root
+    // Retail/Pujasera, catatan kirim WhatsApp idempoten, dan
+    // pemakaian agregat per toko — hanya server; tenant
+    // melihat persetujuan + riwayat lewat API Pengaturan dan
+    // subkoleksi tokenAdjustments/followUpCharges tokonya.
+    match /followUpConsents/{documentId} {
+      allow read, write: if false;
+    }
+    match /followUpCharges/{documentId} {
+      allow read, write: if false;
+    }
+    match /orderFollowUpSends/{documentId} {
+      allow read, write: if false;
+    }
+    match /followUpUsage/{documentId} {
+      allow read, write: if false;
+    }
+
+    // Langganan Web Push perangkat (endpoint + kunci): ditulis
+    // dan dibaca hanya API server.
+    match /pushSubscriptions/{documentId} {
       allow read, write: if false;
     }
 
