@@ -42,7 +42,6 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { FirebaseError } from 'firebase/app';
 import { Textarea } from '@/components/ui/textarea';
 import { Switch } from '@/components/ui/switch';
-import { getFunctions, httpsCallable } from 'firebase/functions';
 import { AIConfirmationDialog } from '@/components/dashboard/ai-confirmation-dialog';
 import { HubConnectionCard } from '@/components/dashboard/hub-connection-card';
 import { FollowUpConsentCard } from '@/components/dashboard/follow-up-consent-card';

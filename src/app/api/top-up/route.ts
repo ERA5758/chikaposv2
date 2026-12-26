@@ -6,6 +6,7 @@ import { isRetailTopUpAmount, pickRetailUniqueCode } from '@/lib/topup-unique';
 import { sendStoreWhatsapp } from '@/lib/server/store-whatsapp';
 import { retailProofStoreId } from '@/lib/server/r2';
 import { createHubInvoice, paymentHubConfig } from '@/lib/server/payment-hub';
+import { syncTopUpHistoryInTx } from '@/lib/server/topup-history';
 
 // Pengajuan top-up token. Server yang menentukan kode unik retail
 // (7000..7999, lihat lib/topup-unique.ts — rentang terpisah dari
@@ -117,7 +118,8 @@ export async function POST(req: NextRequest) {
       };
       await db.runTransaction(async (tx) => {
         tx.set(requestRef, hubRequestData);
-        tx.set(storeDoc.ref.collection('topUpRequests').doc(requestRef.id), hubRequestData);
+        // Riwayat toko sekaligus (pengganti onTopUpRequestCreate).
+        syncTopUpHistoryInTx(tx, db, requestRef.id, hubRequestData);
       });
 
       (async () => {
@@ -185,7 +187,8 @@ export async function POST(req: NextRequest) {
       if (lockDoc.exists && lockAge < 7 * 24 * 60 * 60_000) return false;
       tx.set(lockRef, { requestId: requestRef.id, storeId, createdAt: requestedAt });
       tx.set(requestRef, newRequestData);
-      tx.set(storeDoc.ref.collection('topUpRequests').doc(requestRef.id), newRequestData);
+      // Riwayat toko sekaligus (pengganti onTopUpRequestCreate).
+      syncTopUpHistoryInTx(tx, db, requestRef.id, newRequestData);
       return true;
     });
     if (!locked) {

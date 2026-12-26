@@ -9,7 +9,7 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
-    "deploy:firebase": "firebase deploy --only functions,hosting",
+    "deploy:firebase": "firebase deploy --only hosting",
     "test:catalog-order": "node scripts/test-catalog-order.mjs",
     "test:pending-order": "node scripts/test-pending-order.mjs",
     "test:qris": "node scripts/test-qris.mjs",
@@ -26,7 +26,8 @@
     "test:provisioning": "node --experimental-strip-types scripts/test-provisioning.mjs",
     "test:wa-signup": "node --experimental-strip-types scripts/test-wa-signup.mjs",
     "test:order-follow-up": "node --experimental-strip-types scripts/test-order-follow-up.mjs",
-    "test:store-whatsapp": "node --experimental-strip-types scripts/test-store-whatsapp.mjs"
+    "test:store-whatsapp": "node --experimental-strip-types scripts/test-store-whatsapp.mjs",
+    "test:topup-history": "node --experimental-strip-types scripts/test-topup-history.mjs"
   },
   "dependencies": {
     "@genkit-ai/core": "^1.21.0",

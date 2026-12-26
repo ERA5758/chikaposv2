@@ -1,6 +1,7 @@
 import type { Firestore } from 'firebase-admin/firestore';
 import { getHubInvoice, paymentHubConfig, type HubInvoice } from '@/lib/server/payment-hub';
 import { decideTopUp } from '@/lib/server/topup-approval';
+import { syncTopUpHistory } from './topup-history.ts';
 
 // Verifikasi top-up QRIS retail yang invoicenya dibuat payment hub platform.
 // Pelunasan dikreditkan lewat decideTopUp yang sama dengan jalur
@@ -16,7 +17,13 @@ export async function approveHubPaidTopUp(
   const requestDoc = await db.collection('topUpRequests').doc(requestId).get();
   if (!requestDoc.exists) return { status: 'not-found', error: 'Pengajuan tidak ditemukan.' };
   const request = requestDoc.data() as any;
-  if (request.status !== 'pending') return { status: request.status };
+  if (request.status !== 'pending') {
+    // Webhook/polling berulang sesudah lunas: tidak mengkredit
+    // lagi, tetapi riwayat toko disinkronkan dari root (idempoten,
+    // memperbaiki riwayat hilang/basi tanpa Cloud Function).
+    await syncTopUpHistory(db, requestId, request).catch(() => false);
+    return { status: request.status };
+  }
   if (hubInvoice.status !== 'paid') return { status: 'pending' };
   if (hubInvoice.external_id !== requestId || hubInvoice.amount_payable !== request.totalAmount) {
     return {

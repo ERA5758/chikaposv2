@@ -4,7 +4,6 @@ import {initializeApp, getApps, getApp} from 'firebase/app';
 import {getAuth} from 'firebase/auth';
 import {getFirestore} from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
-import { getFunctions } from 'firebase/functions';
 
 // Your web app's Firebase configuration
 const firebaseConfig = {
@@ -22,6 +21,7 @@ const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
 const auth = getAuth(app);
 const db = getFirestore(app);
 const storage = getStorage(app);
-const functions = getFunctions(app, 'asia-southeast1');
 
-export { app, auth, db, storage, functions };
+// Tanpa Cloud Functions (26 Des 2026, tanpa Blaze): semua logika
+// server lewat API route Next.js sendiri.
+export { app, auth, db, storage };

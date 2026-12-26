@@ -3,6 +3,7 @@ import { writeAuditLog } from '@/lib/server/superadmin';
 import { pushToUser } from '@/lib/server/web-push';
 import { sendStoreWhatsapp } from '@/lib/server/store-whatsapp';
 import { internalSendWhatsapp } from '@/lib/server/whatsapp';
+import { syncTopUpHistoryInTx } from './topup-history.ts';
 
 // Satu-satunya jalur approve/reject top-up, dipakai panel superadmin
 // dan verifikasi otomatis mutasi GoPay. Transaksional: status pending
@@ -11,8 +12,9 @@ import { internalSendWhatsapp } from '@/lib/server/whatsapp';
 // (klaim di qrisMutationClaims). Notifikasi WhatsApp hasil top-up
 // ke owner toko retail dikirim di sini dari nomor WhatsApp toko
 // sendiri lewat MiraHub (26 Des 2026; sebelumnya Cloud Function
-// onTopUpRequestUpdate dari gateway nomor pusat — WA di functions
-// dimatikan, tinggal sinkron subkoleksi). Grup admin platform
+// onTopUpRequestUpdate dari gateway nomor pusat — function itu
+// diganti jalur API ini sepenuhnya, termasuk sinkron riwayat
+// subkoleksi toko, tanpa Blaze). Grup admin platform
 // tetap pengecualian nomor pusat. Belum terhubung/pairing =
 // tidak dikirim dari nomor pusat; hasil top-up tetap terlihat di
 // dashboard + Web Push. Idempoten per pengajuan+status.
@@ -45,7 +47,18 @@ export async function decideTopUp(
       return { status: 404, error: 'Pengajuan tidak ditemukan' } as TopUpDecisionResult;
     }
     const request = requestDoc.data() as any;
+    if (!request.storeId) {
+      return { status: 422, error: 'Pengajuan tidak memiliki toko' } as TopUpDecisionResult;
+    }
     if (request.status !== 'pending') {
+      // Sudah diproses (retry webhook/polling/superadmin): saldo
+      // tidak disentuh lagi, tetapi riwayat toko disinkronkan dari
+      // dokumen root agar riwayat yang hilang/basi (mis. sinkron
+      // Cloud Function lama gagal) ikut terperbaiki, idempoten.
+      syncTopUpHistoryInTx(tx, db, requestId, {
+        ...request,
+        processedAt: request.processedAt ?? processedAt,
+      });
       return { status: 409, error: `Pengajuan sudah diproses (${request.status})` } as TopUpDecisionResult;
     }
 
@@ -82,7 +95,10 @@ export async function decideTopUp(
     tx.update(requestRef, update);
     // Lepas kunci nominal unik: pengajuan tidak lagi pending.
     tx.delete(db.collection('topUpAmountLocks').doc(String(request.totalAmount)));
-    tx.set(storeRef.collection('topUpRequests').doc(requestId), { ...request, ...update }, { merge: true });
+    // Riwayat toko dalam transaksi yang sama (pengganti sinkron
+    // onTopUpRequestUpdate): status + processedAt terbaca dialog
+    // riwayat dashboard toko pemilik pengajuan saja.
+    syncTopUpHistoryInTx(tx, db, requestId, { ...request, ...update });
 
     if (decision === 'approve') {
       const tokens = Number(request.tokensToAdd) || 0;

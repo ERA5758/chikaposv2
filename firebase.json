@@ -15,11 +15,5 @@
   },
   "storage": {
     "rules": "storage.rules"
-  },
-  "functions": [
-    {
-      "codebase": "default",
-      "source": "functions"
-    }
-  ]
+  }
 }

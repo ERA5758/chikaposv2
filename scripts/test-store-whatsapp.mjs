@@ -7,7 +7,7 @@
 // memori; tanpa data asli, jaringan, atau WhatsApp sungguhan.
 // Jalankan: npm run test:store-whatsapp
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import {
   mapStoreWhatsappStatus,
   storeWhatsappIdempotencyKey,
@@ -199,10 +199,13 @@ const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf
 for (const path of [
   'src/lib/server/pending-orders.ts',
   'src/app/api/order-ready-notification/route.ts',
-  'functions/src/index.ts',
 ]) {
   assert.ok(!read(path).includes('internalSendWhatsapp'), `${path} masih gateway pusat`);
 }
+// Cloud Functions sudah diganti jalur API sendiri (tanpa Blaze):
+// folder functions + konfigurasi functions firebase.json tidak ada.
+assert.equal(existsSync(new URL('../functions/src/index.ts', import.meta.url)), false);
+assert.ok(!read('firebase.json').includes('"functions"'));
 assert.ok(read('src/lib/server/pending-orders.ts').includes('sendStoreWhatsapp'));
 assert.ok(read('src/app/api/top-up/route.ts').includes('sendStoreWhatsapp'));
 assert.ok(read('src/lib/server/topup-approval.ts').includes('sendStoreWhatsapp'));
