@@ -81,12 +81,12 @@ export async function POST(request: NextRequest) {
   const payload = (await request.json().catch(() => null)) as Record<string, unknown> | null;
   const storeId = typeof payload?.storeId === 'string' ? payload.storeId.trim() : '';
   const enabled = payload?.enabled;
-  if (typeof enabled !== 'boolean') {
-    return NextResponse.json({ error: 'enabled wajib boolean.' }, { status: 400 });
-  }
   try {
     const ctx = await requireOwnerAdmin(request, storeId);
     if ('response' in ctx) return ctx.response;
+    if (typeof enabled !== 'boolean') {
+      return NextResponse.json({ error: 'enabled wajib boolean.' }, { status: 400 });
+    }
     const consent = await setFollowUpConsent(ctx.db, storeId, enabled, ctx.uid);
     return NextResponse.json({
       ok: true,
