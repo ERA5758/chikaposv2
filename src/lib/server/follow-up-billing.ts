@@ -1,5 +1,7 @@
-// Persetujuan + potongan 0,1 Pradana Token Follow Up Cerdas
-// Retail (server saja, keputusan pengguna 26 Des 2026).
+// Persetujuan + potongan tarif gabungan 0,25 Pradana Token
+// Follow Up Cerdas Retail (server saja, 26 Des 2026): teks
+// 0,1 + suara 0,15. Versi persetujuan 2; persetujuan tarif
+// lama harus menyetujui ulang sebelum aksi berbayar jalan.
 //
 // - Persetujuan owner/admin disimpan server-only di root
 //   followUpConsents/{storeId} (default deny di firestore.rules;
@@ -12,16 +14,20 @@
 //   terlihat tenant di stores/{id}/tokenAdjustments (anggota toko
 //   boleh membaca, tulis hanya server) dalam SATU transaksi
 //   Firestore bersama pemotongan saldo: klik dobel/retry dengan
-//   actionKey sama tidak memotong dua kali, saldo kurang ditolak
-//   utuh, saldo tidak pernah negatif.
+//   actionKey sama tidak memotong dua kali, saldo kurang untuk
+//   aksi itu ditolak utuh, saldo tidak pernah negatif.
 // - Aksi gagal dibuat (AI/TTS error) -> refundFollowUpCharge
-//   mengembalikan 0,1 + riwayat pembalik, idempoten juga.
+//   mengembalikan persis nominal yang dipotong + riwayat
+//   pembalik, idempoten juga.
 
 import { createHash } from 'node:crypto';
 import type { Firestore } from 'firebase-admin/firestore';
 import {
-  FOLLOW_UP_TOKEN_COST,
+  FOLLOW_UP_CONSENT_VERSION,
   decideFollowUpCharge,
+  followUpTokenCost,
+  isFollowUpConsentCurrent,
+  needsFollowUpReconsent,
   type FollowUpActionKind,
 } from '../order-follow-up-core.ts';
 
@@ -32,7 +38,11 @@ const STALE_RESERVED_MS = 5 * 60_000;
 type StoreData = Record<string, unknown>;
 
 export interface FollowUpConsent {
+  /** Efektif: aktif DAN versi tarif sekarang. */
   enabled: boolean;
+  /** Pernah menyetujui tarif lama, belum menyetujui ulang. */
+  needsReconsent: boolean;
+  consentVersion: number;
   approvedByUid: string;
   approvedAtMs: number;
   updatedAtMs: number;
@@ -44,8 +54,12 @@ export async function getFollowUpConsent(
 ): Promise<FollowUpConsent> {
   const snap = await db.collection(FOLLOW_UP_CONSENTS_COLLECTION).doc(storeId).get();
   const data = snap.exists ? (snap.data() as StoreData) : null;
+  const rawEnabled = data?.enabled === true;
+  const consentVersion = Number(data?.consentVersion || 0);
   return {
-    enabled: data?.enabled === true,
+    enabled: isFollowUpConsentCurrent({ enabled: rawEnabled, consentVersion }),
+    needsReconsent: needsFollowUpReconsent({ enabled: rawEnabled, consentVersion }),
+    consentVersion,
     approvedByUid: typeof data?.approvedByUid === 'string' ? data.approvedByUid : '',
     approvedAtMs: Number(data?.approvedAtMs || 0),
     updatedAtMs: Number(data?.updatedAtMs || 0),
@@ -61,6 +75,8 @@ export async function setFollowUpConsent(
   const now = Date.now();
   const consent: FollowUpConsent = {
     enabled,
+    needsReconsent: false,
+    consentVersion: FOLLOW_UP_CONSENT_VERSION,
     approvedByUid: enabled ? uid : '',
     approvedAtMs: enabled ? now : 0,
     updatedAtMs: now,
@@ -94,7 +110,8 @@ export type ReserveFollowUpChargeResult =
   | { outcome: 'insufficient_balance'; chargeId: string; balance: number };
 
 /**
- * Klaim + potong 0,1 token sebelum aksi dibuat. Pemanggil wajib
+ * Klaim + potong tarif aksi (teks 0,1 / suara 0,15) sebelum
+ * aksi dibuat. Pemanggil wajib
  * completeFollowUpCharge sesudah aksi berhasil, atau
  * refundFollowUpCharge bila gagal dibuat.
  */
@@ -141,10 +158,12 @@ export async function reserveFollowUpCharge(
       return { outcome: 'reserved' as const, chargeId, balanceAfter: roundTokens(balance) };
     }
 
-    const consentEnabled = consentSnap.exists && consentSnap.data()?.enabled === true;
+    const consentData = consentSnap.exists ? consentSnap.data() : null;
     const balance = Number(storeSnap.data()?.pradanaTokenBalance || 0);
     const decision = decideFollowUpCharge({
-      consentEnabled,
+      consentEnabled: consentData?.enabled === true,
+      consentVersion: Number(consentData?.consentVersion || 0),
+      kind: params.kind,
       balanceTokens: balance,
       alreadyCharged: false,
       cacheHit: false,
@@ -160,14 +179,15 @@ export async function reserveFollowUpCharge(
       };
     }
 
-    const balanceAfter = roundTokens(balance - FOLLOW_UP_TOKEN_COST);
+    const cost = decision.costTokens;
+    const balanceAfter = roundTokens(balance - cost);
     tx.update(storeRef, { pradanaTokenBalance: balanceAfter });
     tx.set(chargeRef, {
       storeId: params.storeId,
       kind: params.kind,
       transactionId: params.transactionId || '',
       state: 'reserved',
-      costTokens: FOLLOW_UP_TOKEN_COST,
+      costTokens: cost,
       createdByUid: params.uid,
       attempts: Number(charge?.attempts || 0) + 1,
       createdAtMs: Number(charge?.createdAtMs || now),
@@ -178,14 +198,14 @@ export async function reserveFollowUpCharge(
     tx.set(storeRef.collection('tokenAdjustments').doc(`followup-${chargeId}`), {
       type: 'follow_up_charge',
       kind: params.kind,
-      amount: -FOLLOW_UP_TOKEN_COST,
+      amount: -cost,
       balanceBefore: roundTokens(balance),
       balanceAfter,
       transactionId: params.transactionId || '',
       description:
         params.kind === 'text'
           ? 'Follow Up Cerdas — teks AI (0,1 Pradana Token)'
-          : 'Follow Up Cerdas — Panggil Suara (0,1 Pradana Token)',
+          : 'Follow Up Cerdas — Panggil Suara (0,15 Pradana Token)',
       createdByUid: params.uid,
       createdAtMs: now,
     });
@@ -213,7 +233,7 @@ export async function completeFollowUpCharge(
     );
 }
 
-/** Kembalikan 0,1 token bila aksi gagal dibuat. Idempoten. */
+/** Kembalikan persis nominal dipotong bila aksi gagal. Idempoten. */
 export async function refundFollowUpCharge(
   db: Firestore,
   params: { storeId: string; chargeId: string; uid: string },
@@ -229,7 +249,11 @@ export async function refundFollowUpCharge(
     if (!charge || charge.state === 'failed') return;
     const now = Date.now();
     const balance = Number(storeSnap.data()?.pradanaTokenBalance || 0);
-    const balanceAfter = roundTokens(balance + FOLLOW_UP_TOKEN_COST);
+    const cost =
+      typeof charge.costTokens === 'number' && charge.costTokens > 0
+        ? charge.costTokens
+        : followUpTokenCost(charge.kind === 'tts' ? 'tts' : 'text');
+    const balanceAfter = roundTokens(balance + cost);
     tx.update(storeRef, { pradanaTokenBalance: balanceAfter });
     tx.set(chargeRef, { state: 'failed', updatedAtMs: now }, { merge: true });
     tx.set(
@@ -237,11 +261,11 @@ export async function refundFollowUpCharge(
       {
         type: 'follow_up_refund',
         kind: charge.kind || '',
-        amount: FOLLOW_UP_TOKEN_COST,
+        amount: cost,
         balanceBefore: roundTokens(balance),
         balanceAfter,
         transactionId: charge.transactionId || '',
-        description: 'Follow Up Cerdas gagal dibuat — 0,1 Pradana Token dikembalikan',
+        description: `Follow Up Cerdas gagal dibuat — ${String(cost).replace('.', ',')} Pradana Token dikembalikan`,
         createdByUid: params.uid,
         createdAtMs: now,
       },

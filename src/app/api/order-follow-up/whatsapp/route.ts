@@ -28,8 +28,8 @@ import {
 // pernah ke browser). BUKAN nomor pusat platform dan bukan
 // device gateway bersama. Nomor pelanggan diambil server dari
 // dokumen pelanggan toko, tidak dipercaya dari klien. Kuota
-// WhatsApp ditegakkan MiraHub mengikuti paket (kelebihan Rp20);
-// di sini tidak dipotong token lokal agar tidak dobel.
+// WhatsApp terhitung kuota WhatsApp MiraHub; di sini tidak
+// dipotong token lokal agar tidak dobel.
 //
 // Belum terhubung/pairing -> status jelas "WhatsApp belum
 // terhubung ke MiraHub" + tautan dashboard; tidak ada pengiriman
@@ -111,6 +111,7 @@ export async function GET(request: NextRequest) {
       alreadySent,
       hasCustomerPhone: Boolean(customerPhone),
       consentEnabled: consent.enabled,
+      needsReconsent: consent.needsReconsent,
       storeName: String(store.name || 'Toko'),
       miraHubUrl: MIRAHUB_URL,
       message: alreadySent

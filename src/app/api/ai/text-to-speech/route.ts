@@ -20,7 +20,7 @@ import { buildOrderReadySpeechLines } from '@/lib/tts-voice';
 import {
   FOLLOW_UP_CONSENT_OFF_MESSAGE,
   FOLLOW_UP_INSUFFICIENT_MESSAGE,
-  FOLLOW_UP_TOKEN_COST,
+  FOLLOW_UP_TTS_TOKEN_COST,
 } from '@/lib/order-follow-up-core';
 
 // Panggil Suara Retail: suara AI konsisten dari server (26 Des
@@ -30,9 +30,10 @@ import {
 // env server yang sudah ada di aplikasi (OPENAI_API_KEY); tanpa
 // key route ini gagal 502 dan klien fallback TTS lokal.
 //
-// Tarif keputusan pengguna: 0,1 Pradana Token per suara yang
-// benar-benar dibuat, hanya sesudah owner/admin menyetujui di
-// Pengaturan (default mati -> ditolak tanpa potong). Cache privat
+// Tarif gabungan 0,25: suara 0,15 Pradana Token per suara yang
+// benar-benar dibuat, hanya sesudah owner/admin menyetujui
+// tarif ini di Pengaturan (default mati/persetujuan lama ->
+// ditolak tanpa potong). Cache privat
 // TTL 10 menit / putar ulang tidak dipotong; server gagal ->
 // potongan dikembalikan, fallback lokal tidak dipotong.
 // Rate-limit 12/menit/pengguna, pemakaian dicatat per toko.
@@ -181,7 +182,7 @@ export async function POST(request: NextRequest) {
         audioDataUri,
         cacheHit,
         charged: reserve.outcome === 'reserved',
-        tokenCost: reserve.outcome === 'reserved' ? FOLLOW_UP_TOKEN_COST : 0,
+        tokenCost: reserve.outcome === 'reserved' ? FOLLOW_UP_TTS_TOKEN_COST : 0,
         ...(reserve.outcome === 'reserved'
           ? { tokenBalance: reserve.balanceAfter }
           : { duplicate: true }),

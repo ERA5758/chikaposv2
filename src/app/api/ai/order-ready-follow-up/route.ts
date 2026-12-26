@@ -15,15 +15,16 @@ import { orderReadyFollowUpFlow } from '@/ai/flows/order-ready-follow-up';
 import {
   FOLLOW_UP_CONSENT_OFF_MESSAGE,
   FOLLOW_UP_INSUFFICIENT_MESSAGE,
-  FOLLOW_UP_TOKEN_COST,
+  FOLLOW_UP_TEXT_TOKEN_COST,
   fallbackFollowUpMessage,
 } from '@/lib/order-follow-up-core';
 
 // Follow Up AI teks pantun/fakta Retail (26 Des 2026): model
 // OpenAI gpt-4o, data diambil server dari transaksi toko aktor.
-// Tarif keputusan pengguna: 0,1 Pradana Token per teks yang
-// benar-benar dibuat, hanya sesudah owner/admin menyetujui di
-// Pengaturan (default mati -> ditolak tanpa potong, modal
+// Tarif gabungan 0,25: teks 0,1 Pradana Token per teks yang
+// benar-benar dibuat, hanya sesudah owner/admin menyetujui
+// tarif ini di Pengaturan (default mati/persetujuan lama ->
+// ditolak tanpa potong, modal
 // mengarahkan ke Pengaturan). Teks cache per transaksi tidak
 // dipotong lagi. AI gagal -> potongan dikembalikan dan teks
 // cadangan template diberikan gratis. Rate-limit 12/menit/
@@ -155,7 +156,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({
         followUpMessage: result.followUpMessage,
         charged: true,
-        tokenCost: FOLLOW_UP_TOKEN_COST,
+        tokenCost: FOLLOW_UP_TEXT_TOKEN_COST,
         tokenBalance: reserve.balanceAfter,
       });
     } catch (aiError) {

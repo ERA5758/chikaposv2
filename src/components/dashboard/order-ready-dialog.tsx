@@ -55,10 +55,11 @@ type WhatsappStatus = {
 //   WhatsApp toko yang terhubung; belum terhubung = status jelas
 //   + tautan MiraHub, tidak dikirim dari nomor pusat. wa.me
 //   hanya manual dari perangkat ini (berlabel).
-// - Tarif: teks AI + Panggil Suara 0,1 Pradana Token per aksi
-//   yang benar-benar dibuat, hanya sesudah owner/admin
-//   menyetujui di Pengaturan toko (default mati). WA terhitung
-//   kuota WA MiraHub (kelebihan Rp20/pesan).
+// - Tarif gabungan 0,25 Pradana Token: teks AI 0,1 + Panggil
+//   Suara 0,15 per aksi yang benar-benar dibuat, hanya sesudah
+//   owner/admin menyetujui tarif ini di Pengaturan toko
+//   (default mati, persetujuan lama menyetujui ulang). Kirim
+//   WhatsApp terhitung kuota WhatsApp MiraHub.
 
 function newActionKey(): string {
   if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
@@ -103,7 +104,7 @@ export function OrderReadyDialog({
         variant: 'destructive',
         title: 'Follow Up Cerdas Belum Disetujui',
         description:
-          'Owner/admin dapat menyetujuinya di Pengaturan toko (kartu Follow Up Cerdas). Teks AI memotong 0,1 Pradana Token per aksi.',
+          'Owner/admin perlu menyalakan/menyetujui ulang di Pengaturan toko (kartu Follow Up Cerdas). Tarif gabungan 0,25 Pradana Token: teks AI 0,1 + Panggil Suara 0,15.',
       });
       return;
     }
@@ -256,7 +257,7 @@ export function OrderReadyDialog({
         variant: 'destructive',
         title: 'Follow Up Cerdas Belum Disetujui',
         description:
-          'Owner/admin dapat menyetujuinya di Pengaturan toko (kartu Follow Up Cerdas). Panggil Suara memotong 0,1 Pradana Token per aksi.',
+          'Owner/admin perlu menyalakan/menyetujui ulang di Pengaturan toko (kartu Follow Up Cerdas). Tarif gabungan 0,25 Pradana Token: teks AI 0,1 + Panggil Suara 0,15.',
       });
       return;
     }
@@ -286,7 +287,7 @@ export function OrderReadyDialog({
       }
       setAudioDataUri(body.audioDataUri);
       if (body.charged) {
-        toast({ title: 'Panggil Suara', description: 'Terpotong 0,1 Pradana Token.' });
+        toast({ title: 'Panggil Suara', description: 'Terpotong 0,15 Pradana Token.' });
       }
     } catch (serverError) {
       const code = (serverError as Error & { code?: string }).code;
@@ -411,14 +412,14 @@ export function OrderReadyDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent className="w-[calc(100vw-1rem)] max-w-lg p-4 sm:p-6">
         <DialogHeader>
           <DialogTitle>Follow Up Pesanan Cerdas</DialogTitle>
           <DialogDescription>
             Panggil pelanggan atau kirim notifikasi WhatsApp dengan bantuan AI.
           </DialogDescription>
         </DialogHeader>
-        <div className="space-y-4 py-4">
+        <div className="min-w-0 space-y-4 py-4">
           {error && (
             <Alert variant="destructive">
               <AlertCircle className="h-4 w-4" />
@@ -437,10 +438,11 @@ export function OrderReadyDialog({
               <AlertCircle className="h-4 w-4" />
               <AlertTitle>Follow Up Cerdas Belum Disetujui</AlertTitle>
               <AlertDescription>
-                Teks AI dan Panggil Suara memotong 0,1 Pradana Token per aksi yang dibuat.
-                Owner/admin dapat menyetujuinya di Pengaturan toko, kartu Follow Up Cerdas.
-                Selama belum disetujui, kedua aksi itu tidak jalan dan tidak ada potongan.
-                WhatsApp manual (wa.me) tetap bisa dipakai.
+                Tarif gabungan 0,25 Pradana Token (teks AI 0,1 + Panggil Suara 0,15,
+                cache/putar ulang gratis). Owner/admin perlu menyalakan/menyetujui ulang di
+                Pengaturan toko, kartu Follow Up Cerdas. Selama belum, kedua aksi itu tidak
+                jalan dan tidak ada potongan. WhatsApp manual (wa.me), teks standar, dan suara
+                perangkat tetap bisa dipakai gratis.
               </AlertDescription>
             </Alert>
           )}
@@ -482,11 +484,11 @@ export function OrderReadyDialog({
             </AlertDescription>
           </Alert>
 
-          <div className="flex flex-col sm:flex-row gap-2 mt-4">
+          <div className="mt-4 grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-3">
             <Button
               onClick={() => generateAndCacheText()}
               disabled={isGeneratingText || consentOff}
-              className="w-full"
+              className="h-auto min-w-0 whitespace-normal"
             >
               {isGeneratingText ? (
                 <Loader className="mr-2 h-4 w-4 animate-spin" />
@@ -498,7 +500,7 @@ export function OrderReadyDialog({
             <Button
               onClick={handleTextToSpeech}
               disabled={isSpeaking || !generatedText || (consentOff && !audioDataUri)}
-              className="w-full"
+              className="h-auto min-w-0 whitespace-normal"
             >
               {isSpeaking ? (
                 <Loader className="mr-2 h-4 w-4 animate-spin" />
@@ -510,7 +512,7 @@ export function OrderReadyDialog({
             <Button
               onClick={handleSendWhatsApp}
               disabled={isSendingWhatsapp || !generatedText || Boolean(waBlockedReason)}
-              className="w-full"
+              className="h-auto min-w-0 whitespace-normal"
             >
               {isSendingWhatsapp ? (
                 <Loader className="mr-2 h-4 w-4 animate-spin" />
@@ -525,7 +527,7 @@ export function OrderReadyDialog({
             variant="outline"
             onClick={handleManualWhatsApp}
             disabled={!manualPhone || !generatedText}
-            className="w-full"
+            className="h-auto min-w-0 whitespace-normal"
           >
             <Send className="mr-2 h-4 w-4" />
             Buka WhatsApp Manual (wa.me) — dari nomor di perangkat ini
@@ -537,9 +539,9 @@ export function OrderReadyDialog({
             </p>
           )}
           <p className="text-xs text-muted-foreground">
-            Teks AI dan Panggil Suara: 0,1 Pradana Token per aksi yang benar-benar dibuat
-            (cache/putar ulang tidak dipotong). Kirim WhatsApp terhitung kuota WA MiraHub
-            mengikuti paket, kelebihan Rp20/pesan.
+            Tarif gabungan 0,25 Pradana Token: teks AI 0,1 + Panggil Suara 0,15 per aksi yang
+            benar-benar dibuat (cache/putar ulang gratis). Kirim WhatsApp terhitung kuota
+            WhatsApp MiraHub.
           </p>
 
           {audioDataUri && (

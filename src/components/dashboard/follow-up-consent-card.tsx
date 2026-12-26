@@ -19,12 +19,13 @@ import { collection, getDocs } from 'firebase/firestore';
 
 // Kartu persetujuan Follow Up Cerdas di Pengaturan toko
 // (26 Des 2026). Hanya tampil untuk admin; server juga menolak
-// selain owner/admin. Default MATI untuk toko lama: selama mati
-// teks AI + Panggil Suara server tidak jalan dan tidak ada
-// potongan. Sesudah disetujui: 0,1 Pradana Token per aksi yang
-// benar-benar dibuat (cache/putar ulang gratis), Kirim WhatsApp
-// terhitung kuota WA MiraHub (kelebihan Rp20/pesan). Riwayat
-// potongan dibaca dari tokenAdjustments toko (terlihat tenant).
+// selain owner/admin. Default MATI untuk toko lama dan
+// persetujuan tarif lama harus menyetujui ulang tarif
+// gabungan 0,25 (teks 0,1 + suara 0,15): selama belum, teks
+// AI + Panggil Suara server tidak jalan dan tidak ada
+// potongan. Cache/putar ulang gratis, Kirim WhatsApp
+// terhitung kuota WhatsApp MiraHub. Riwayat potongan dibaca
+// dari tokenAdjustments toko (terlihat tenant).
 
 type HistoryEntry = {
   id: string;
@@ -38,6 +39,7 @@ export function FollowUpConsentCard() {
   const { activeStore } = useAuth();
   const { toast } = useToast();
   const [enabled, setEnabled] = React.useState<boolean | null>(null);
+  const [needsReconsent, setNeedsReconsent] = React.useState(false);
   const [tokenBalance, setTokenBalance] = React.useState<number | null>(null);
   const [isSaving, setIsSaving] = React.useState(false);
   const [history, setHistory] = React.useState<HistoryEntry[]>([]);
@@ -54,6 +56,7 @@ export function FollowUpConsentCard() {
       const body = await response.json().catch(() => ({}));
       if (response.ok) {
         setEnabled(body.enabled === true);
+        setNeedsReconsent(body.needsReconsent === true);
         setTokenBalance(typeof body.tokenBalance === 'number' ? body.tokenBalance : null);
       } else {
         setEnabled(false);
@@ -108,6 +111,7 @@ export function FollowUpConsentCard() {
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(body.error || 'Gagal menyimpan persetujuan.');
       setEnabled(body.enabled === true);
+      setNeedsReconsent(body.needsReconsent === true);
       toast({
         title: next ? 'Follow Up Cerdas Disetujui' : 'Follow Up Cerdas Dimatikan',
         description: body.message,
@@ -155,15 +159,22 @@ export function FollowUpConsentCard() {
             </>
           )}
         </div>
+        {needsReconsent && (
+          <p className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
+            Tarif berubah menjadi gabungan <strong>0,25 Pradana Token</strong> (teks AI 0,1 +
+            Panggil Suara 0,15). Nyalakan lagi untuk menyetujui tarif baru; selama belum,
+            teks AI dan Panggil Suara tidak jalan dan tidak ada potongan.
+          </p>
+        )}
         <div className="space-y-1 text-sm text-muted-foreground">
           <p>
-            Teks AI dan Panggil Suara memotong <strong>0,1 Pradana Token</strong> per aksi
-            yang benar-benar dibuat (1 token = Rp1.000, setara Rp100). Teks/suara dari cache
-            dan putar ulang tidak dipotong.
+            Tarif gabungan <strong>0,25 Pradana Token</strong>: teks AI{' '}
+            <strong>0,1 token</strong> + Panggil Suara <strong>0,15 token</strong> per aksi
+            yang benar-benar dibuat. Teks/suara dari cache dan putar ulang gratis.
           </p>
           <p>
-            Kirim WhatsApp terhitung kuota WA MiraHub mengikuti paket toko; kelebihan kuota
-            Rp20/pesan. WhatsApp manual (wa.me) dari perangkat kasir tetap bisa dipakai.
+            Kirim WhatsApp terhitung kuota WhatsApp MiraHub. WhatsApp manual (wa.me) dari
+            perangkat kasir tetap bisa dipakai.
           </p>
           <p>
             Selama belum disetujui, teks AI dan Panggil Suara tidak jalan dan tidak ada
