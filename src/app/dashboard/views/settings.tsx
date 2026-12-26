@@ -13,25 +13,9 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { useForm } from 'react-hook-form';
-import { z } from 'zod';
-import {
-  Form,
-  FormControl,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from '@/components/ui/form';
 import { auth, db } from '@/lib/firebase';
 import { doc, setDoc } from 'firebase/firestore';
-import {
-  EmailAuthProvider,
-  reauthenticateWithCredential,
-  updatePassword,
-} from 'firebase/auth';
-import { Loader, KeyRound, UserCircle, Building, Eye, EyeOff, Save, Play, MessageSquareQuote, Zap, Info, Newspaper, Sparkles, Percent, HandCoins } from 'lucide-react';
+import { Loader, KeyRound, UserCircle, Building, Save, Play, MessageSquareQuote, Zap, Info, Newspaper, Sparkles, Percent, HandCoins } from 'lucide-react';
 import { useAuth } from '@/contexts/auth-context';
 import { useDashboard } from '@/contexts/dashboard-context';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -39,12 +23,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { getReceiptSettings, updateReceiptSettings } from '@/lib/receipt-settings';
 import type { ReceiptSettings, NotificationSettings, FinancialSettings } from '@/lib/types';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
-import { FirebaseError } from 'firebase/app';
 import { Textarea } from '@/components/ui/textarea';
 import { Switch } from '@/components/ui/switch';
 import { AIConfirmationDialog } from '@/components/dashboard/ai-confirmation-dialog';
 import { HubConnectionCard } from '@/components/dashboard/hub-connection-card';
 import { FollowUpConsentCard } from '@/components/dashboard/follow-up-consent-card';
+import { PasswordSecurityCard } from '@/components/dashboard/password-security-card';
 
 interface TextToSpeechInput {
   text: string;
@@ -56,19 +40,6 @@ interface TextToSpeechOutput {
 }
 
 
-const PasswordFormSchema = z
-  .object({
-    currentPassword: z.string().min(1, 'Password saat ini harus diisi.'),
-    newPassword: z
-      .string()
-      .min(8, 'Password baru harus minimal 8 karakter.'),
-    confirmPassword: z.string(),
-  })
-  .refine((data) => data.newPassword === data.confirmPassword, {
-    message: 'Password baru tidak cocok.',
-    path: ['confirmPassword'],
-  });
-  
 const availableGenders = [
     { value: 'female', label: 'Suara Wanita' },
     { value: 'male', label: 'Suara Pria' },
@@ -113,7 +84,6 @@ export default function Settings() {
   const { dashboardData } = useDashboard();
   const { products, feeSettings } = dashboardData;
   
-  const [isPasswordChangeLoading, setIsPasswordChangeLoading] = React.useState(false);
   const [isGeneralSettingLoading, setIsGeneralSettingLoading] = React.useState(false);
   const [isSamplePlaying, setIsSamplePlaying] = React.useState(false);
   const [generalSettings, setGeneralSettings] = React.useState<Pick<ReceiptSettings, 'voiceGender' | 'notificationStyle'> | null>(null);
@@ -122,9 +92,6 @@ export default function Settings() {
   const [businessDescription, setBusinessDescription] = React.useState('');
   const [pendingExpiryDays, setPendingExpiryDays] = React.useState(3);
   
-  const [showCurrentPassword, setShowCurrentPassword] = React.useState(false);
-  const [showNewPassword, setShowNewPassword] = React.useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = React.useState(false);
   const { toast } = useToast();
   
   React.useEffect(() => {
@@ -142,61 +109,6 @@ export default function Settings() {
     }
   }, [activeStore]);
 
-  const passwordForm = useForm<z.infer<typeof PasswordFormSchema>>({
-    resolver: zodResolver(PasswordFormSchema),
-    defaultValues: {
-      currentPassword: '',
-      newPassword: '',
-      confirmPassword: '',
-    },
-  });
-
-  const handlePasswordChange = async (
-    values: z.infer<typeof PasswordFormSchema>
-  ) => {
-    setIsPasswordChangeLoading(true);
-    const user = auth.currentUser;
-
-    if (!user || !user.email) {
-      toast({
-        variant: 'destructive',
-        title: 'Error',
-        description: 'Tidak ada pengguna yang login. Silakan login ulang.',
-      });
-      setIsPasswordChangeLoading(false);
-      return;
-    }
-
-    const credential = EmailAuthProvider.credential(
-      user.email,
-      values.currentPassword
-    );
-
-    try {
-      await reauthenticateWithCredential(user, credential);
-      await updatePassword(user, values.newPassword);
-      toast({
-        title: 'Berhasil!',
-        description: 'Password Anda telah berhasil diubah.',
-      });
-      passwordForm.reset();
-    } catch (error) {
-      let description = 'Terjadi kesalahan. Silakan coba lagi.';
-      if (error instanceof FirebaseError) {
-        if (error.code === 'auth/wrong-password' || error.code === 'auth/invalid-credential') {
-          description = 'Password Anda saat ini salah.';
-        }
-      }
-      toast({
-        variant: 'destructive',
-        title: 'Gagal Mengubah Password',
-        description: description,
-      });
-    } finally {
-      setIsPasswordChangeLoading(false);
-    }
-  };
-  
   const handleGeneralSettingSave = async () => {
     if (!activeStore || !generalSettings || !notificationSettings || !financialSettings) return;
     setIsGeneralSettingLoading(true);
@@ -462,104 +374,7 @@ export default function Settings() {
         )}
         {currentUser?.role === 'admin' && <FollowUpConsentCard />}
         {currentUser?.role === 'admin' && <HubConnectionCard />}
-        <Card>
-          <CardHeader>
-            <CardTitle className="font-headline tracking-wider">
-              Ubah Password
-            </CardTitle>
-            <CardDescription>
-              Untuk keamanan, masukkan password Anda saat ini sebelum membuat
-              yang baru.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <Form {...passwordForm}>
-              <form
-                onSubmit={passwordForm.handleSubmit(handlePasswordChange)}
-                className="space-y-6 max-w-md"
-              >
-                <FormField
-                  control={passwordForm.control}
-                  name="currentPassword"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Password Saat Ini</FormLabel>
-                      <div className="relative">
-                          <FormControl>
-                          <Input type={showCurrentPassword ? 'text' : 'password'} {...field} />
-                          </FormControl>
-                          <Button 
-                              type="button"
-                              variant="ghost"
-                              size="icon"
-                              className="absolute right-1 top-1/2 -translate-y-1/2 h-7 w-7 text-muted-foreground"
-                              onClick={() => setShowCurrentPassword(!showCurrentPassword)}
-                          >
-                              {showCurrentPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                          </Button>
-                      </div>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={passwordForm.control}
-                  name="newPassword"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Password Baru</FormLabel>
-                       <div className="relative">
-                          <FormControl>
-                          <Input type={showNewPassword ? 'text' : 'password'} {...field} />
-                          </FormControl>
-                          <Button 
-                              type="button"
-                              variant="ghost"
-                              size="icon"
-                              className="absolute right-1 top-1/2 -translate-y-1/2 h-7 w-7 text-muted-foreground"
-                              onClick={() => setShowNewPassword(!showNewPassword)}
-                          >
-                              {showNewPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                          </Button>
-                      </div>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={passwordForm.control}
-                  name="confirmPassword"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Konfirmasi Password Baru</FormLabel>
-                      <div className="relative">
-                          <FormControl>
-                          <Input type={showConfirmPassword ? 'text' : 'password'} {...field} />
-                          </FormControl>
-                          <Button 
-                              type="button"
-                              variant="ghost"
-                              size="icon"
-                              className="absolute right-1 top-1/2 -translate-y-1/2 h-7 w-7 text-muted-foreground"
-                              onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                          >
-                              {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                          </Button>
-                      </div>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <Button type="submit" disabled={isPasswordChangeLoading}>
-                  {isPasswordChangeLoading && (
-                    <Loader className="mr-2 h-4 w-4 animate-spin" />
-                  )}
-                  Simpan Password Baru
-                </Button>
-              </form>
-            </Form>
-          </CardContent>
-        </Card>
+        <PasswordSecurityCard />
       </div>
     </div>
   );
