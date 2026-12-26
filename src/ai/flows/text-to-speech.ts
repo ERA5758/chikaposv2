@@ -7,7 +7,7 @@
  */
 import { ai } from '@/ai/genkit';
 import { z } from 'genkit';
-import OpenAI from 'openai';
+import { synthesizeTtsAudio } from '@/lib/server/tts';
 
 export const TextToSpeechInputSchema = z.object({
   text: z.string().describe('The text to convert to speech.'),
@@ -23,41 +23,19 @@ export const TextToSpeechOutputSchema = z.object({
 });
 export type TextToSpeechOutput = z.infer<typeof TextToSpeechOutputSchema>;
 
-// This flow uses the official OpenAI Node.js SDK directly inside the Genkit flow
-// for maximum reliability.
+// Satu suara perempuan konsisten semua toko (26 Des 2026):
+// gpt-4o-mini-tts voice coral speed 0,95 lewat server TTS bersama
+// (cache privat TTL 10 menit). Gender lama diabaikan.
 export const textToSpeechFlow = ai.defineFlow(
   {
     name: 'textToSpeechFlow',
     inputSchema: TextToSpeechInputSchema,
     outputSchema: TextToSpeechOutputSchema,
   },
-  async ({ text, gender = 'female' }) => {
-    
-    if (!process.env.OPENAI_API_KEY) {
-        throw new Error("OPENAI_API_KEY environment variable not set.");
-    }
-
-    const openai = new OpenAI({
-      apiKey: process.env.OPENAI_API_KEY,
-    });
-
-    const voice = gender === 'male' ? 'alloy' : 'nova';
-
-    const mp3 = await openai.audio.speech.create({
-      model: "tts-1",
-      voice: voice,
-      input: text,
-    });
-    
-    // The response is a Buffer containing the MP3 audio data.
-    const buffer = Buffer.from(await mp3.arrayBuffer());
-
-    // Convert the Buffer to a Base64 string and create a Data URI.
-    const audioDataUri = `data:audio/mpeg;base64,${buffer.toString('base64')}`;
-
-    return {
-      audioDataUri: audioDataUri,
-    };
+  async ({ text, gender }) => {
+    void gender;
+    const { audioDataUri } = await synthesizeTtsAudio(text);
+    return { audioDataUri };
   }
 );
 

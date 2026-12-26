@@ -45,6 +45,7 @@ import { Switch } from '@/components/ui/switch';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { AIConfirmationDialog } from '@/components/dashboard/ai-confirmation-dialog';
 import { HubConnectionCard } from '@/components/dashboard/hub-connection-card';
+import { FollowUpConsentCard } from '@/components/dashboard/follow-up-consent-card';
 
 interface TextToSpeechInput {
   text: string;
@@ -237,11 +238,15 @@ export default function Settings() {
         const response = await fetch('/api/ai/text-to-speech', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${idToken}` },
-            body: JSON.stringify({ text: "Ini adalah contoh suara saya. Terima kasih.", gender: generalSettings.voiceGender }),
+            body: JSON.stringify({
+              storeId: activeStore?.id,
+              text: "Ini adalah contoh suara saya. Terima kasih.",
+              actionKey: `sampel-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`,
+            }),
         });
 
         if (!response.ok) {
-            const err = await response.json();
+            const err = await response.json().catch(() => ({}));
             throw new Error(err.error || 'Failed to generate audio.');
         }
 
@@ -251,7 +256,7 @@ export default function Settings() {
 
     } catch (error) {
         console.error("Error playing voice sample:", error);
-        toast({ variant: 'destructive', title: 'Gagal Memutar Suara', description: 'Tidak dapat menghasilkan sampel suara saat ini.' });
+        toast({ variant: 'destructive', title: 'Gagal Memutar Suara', description: (error as Error).message || 'Tidak dapat menghasilkan sampel suara saat ini.' });
     } finally {
         setIsSamplePlaying(false);
     }
@@ -414,7 +419,7 @@ export default function Settings() {
                                 </Button>
                             </div>
                         ) : <Skeleton className="h-10 w-full" />}
-                       
+                        <p className="text-xs text-muted-foreground">Panggil Suara Follow Up Cerdas kini memakai satu suara perempuan Bahasa Indonesia yang konsisten dari server. Sampel suara mengikuti persetujuan Follow Up Cerdas di bawah (0,1 Pradana Token bila dibuat baru, cache tidak dipotong).</p>
                     </div>
                      <div className="space-y-2">
                         <Label>Gaya Pesan Notifikasi</Label>
@@ -456,6 +461,7 @@ export default function Settings() {
                 </CardContent>
             </Card>
         )}
+        {currentUser?.role === 'admin' && <FollowUpConsentCard />}
         {currentUser?.role === 'admin' && <HubConnectionCard />}
         <Card>
           <CardHeader>

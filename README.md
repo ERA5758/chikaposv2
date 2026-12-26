@@ -140,6 +140,38 @@ opsional — kosong/gagal = pesan jujur + fallback manual, registrasi
 toko tidak gagal. Pairing WhatsApp/QRIS di dashboard MiraHub dengan
 email terverifikasi yang sama dengan email admin toko.
 
+### Follow Up Pesanan Cerdas
+
+Modal Follow Up Pesanan Cerdas (26 Des 2026): **Kirim WhatsApp**
+server-side lewat API MiraHub memakai kredensial koneksi toko itu
+sendiri, jadi pengirimnya nomor WhatsApp toko yang terhubung di
+MiraHub — bukan nomor pusat. Belum terhubung/pairing: status jelas
+"WhatsApp belum terhubung ke MiraHub" + tautan dashboard MiraHub,
+dan wa.me manual berlabel "dari nomor di perangkat ini". Nomor
+pelanggan dinormalisasi 0→62, kirim idempoten per transaksi, kuota
+WA ditegakkan MiraHub mengikuti paket (kelebihan Rp20/pesan),
+tidak dipotong dobel lokal.
+
+**Panggil Suara**: satu suara AI perempuan Bahasa Indonesia
+konsisten dari server (OpenAI `gpt-4o-mini-tts`, voice `coral`,
+speed 0,95, nama + nomor nota jelas, jeda antarbaris), cache privat
+TTL 10 menit, putar ulang tanpa buat ulang. Server gagal: fallback
+TTS lokal perangkat (voice id-ID perempuan natural, rate 0,95,
+pitch 1,10, jeda 280ms) dengan pemberitahuan suara cadangan.
+API key hanya env server `OPENAI_API_KEY` yang sudah ada.
+
+**Tarif + persetujuan**: teks AI dan Panggil Suara memotong
+**0,1 Pradana Token per aksi yang benar-benar dibuat** (1 token =
+Rp1.000), hanya sesudah owner/admin menyetujui di **Pengaturan
+toko → kartu Follow Up Cerdas**. Default mati untuk toko lama;
+selama mati kedua aksi tidak jalan dan tidak ada potongan.
+Cache/putar ulang/fallback lokal tidak dipotong, saldo kurang
+ditolak dengan arahan top-up (tidak negatif), potongan idempoten
+per percobaan dan tercatat terlihat tenant di kartu yang sama
+(`tokenAdjustments`). Pemakaian teks/suara/WA dicatat agregat per
+toko (`followUpUsage`), rate-limit 12/menit/pengguna/aksi.
+Uji: `npm run test:order-follow-up`.
+
 ## Pengembangan
 
 ```bash
@@ -151,6 +183,7 @@ npm run test:catalog-order
 npm run test:pending-order
 npm run test:subscription-checkout
 npm run test:provisioning
+npm run test:order-follow-up
 npm run build
 ```
 
